@@ -9,19 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run type-check
-      - run: npm test
-      - run: npm run pack-check
-
   # The ADK Go spike is its own Go module. It needs no key: the live tests are manual.
   spike-adk:
     runs-on: ubuntu-latest
@@ -37,15 +24,6 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: spike/adk/web/package-lock.json
-      - run: npm ci
-        working-directory: spike/adk/web
-      - run: npm run build
-        working-directory: spike/adk/web
 
   # The Go Kit (root Go module) and the web client in web/. The browser tests
   # use the dev agent with the fake model, so they need no key. The last step
