@@ -15,15 +15,16 @@ import (
 // DefaultBaseURL is the MXroute REST API.
 const DefaultBaseURL = "https://api.mxroute.com"
 
-// Account is a mailbox.
+// Account is a mailbox. MXroute sends the quota and the usage as decimals,
+// for example 12.5.
 type Account struct {
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Quota     int    `json:"quota"` // MB, 0 is unlimited
-	Usage     int    `json:"usage"` // MB
-	Limit     int    `json:"limit"` // sends a day
-	Sent      int    `json:"sent"`
-	Suspended bool   `json:"suspended"`
+	Username  string  `json:"username"`
+	Email     string  `json:"email"`
+	Quota     float64 `json:"quota"` // MB, 0 is unlimited
+	Usage     float64 `json:"usage"` // MB
+	Limit     int     `json:"limit"` // sends a day
+	Sent      int     `json:"sent"`
+	Suspended bool    `json:"suspended"`
 }
 
 // Forwarder sends the mail of an alias to other addresses.

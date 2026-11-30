@@ -11,15 +11,16 @@ import (
 // MXrouteKey is the API key that the MXroute fake accepts.
 const MXrouteKey = "test-mxroute-api-key"
 
-// Mailbox is a mailbox in the MXroute fake.
+// Mailbox is a mailbox in the MXroute fake. Quota and Usage are decimals (MB),
+// as the real API sends them.
 type Mailbox struct {
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	Quota     int    `json:"quota"`
-	Usage     int    `json:"usage"`
-	Limit     int    `json:"limit"`
-	Sent      int    `json:"sent"`
-	Suspended bool   `json:"suspended"`
+	Username  string  `json:"username"`
+	Email     string  `json:"email"`
+	Quota     float64 `json:"quota"`
+	Usage     float64 `json:"usage"`
+	Limit     int     `json:"limit"`
+	Sent      int     `json:"sent"`
+	Suspended bool    `json:"suspended"`
 }
 
 // Forwarder is a forwarder in the MXroute fake.
@@ -64,7 +65,7 @@ func NewMXroute(t testing.TB, mailboxes map[string][]string) *MXroute {
 	for d, users := range mailboxes {
 		f.domains[d] = &mxDomain{}
 		for _, u := range users {
-			f.domains[d].mailboxes = append(f.domains[d].mailboxes, Mailbox{Username: u, Email: u + "@" + d, Quota: 1024, Limit: 9600})
+			f.domains[d].mailboxes = append(f.domains[d].mailboxes, Mailbox{Username: u, Email: u + "@" + d, Quota: 1024.5, Usage: 12.5, Limit: 9600})
 		}
 	}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
@@ -144,7 +145,7 @@ func (f *MXroute) domain(w http.ResponseWriter, r *http.Request, name string, do
 				return
 			}
 		}
-		dom.mailboxes = append(dom.mailboxes, Mailbox{Username: u, Email: u + "@" + name, Quota: int(q), Limit: int(l)})
+		dom.mailboxes = append(dom.mailboxes, Mailbox{Username: u, Email: u + "@" + name, Quota: q, Limit: int(l)})
 		f.passwords[u+"@"+name], _ = body["password"].(string)
 		mxOK(w, 201, map[string]any{"username": u})
 	case rest[0] == "email-accounts" && len(rest) == 2 && r.Method == http.MethodPatch:

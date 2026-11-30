@@ -259,3 +259,22 @@ func TestSendsTheThreeKeysAsHeadersAndShowsAnErrorWithItsField(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The real MXroute API sends the quota and the usage as decimals.
+func TestReadsDecimalQuotaAndUsageFromTheMailboxList(t *testing.T) {
+	as, err := client(newFake(t)).Accounts(t.Context(), "example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(as) != 2 || as[0].Email != "ada@example.com" || as[0].Quota != 1024.5 || as[0].Usage != 12.5 {
+		t.Fatalf("%+v", as)
+	}
+}
+
+func TestShowsDecimalQuotaAndUsageInTheToolOutput(t *testing.T) {
+	h := setup(t, newFake(t), &sink{}, nil, kittest.Call(kittest.Fn("r1", "mxroute_list_mailboxes", map[string]any{"domain": "example.com"})), kittest.Text("done"))
+	all := kittest.AllText(h.Say("how full are the mailboxes?"))
+	if !strings.Contains(all, "12.5") || !strings.Contains(all, "1024.5") {
+		t.Fatal(all)
+	}
+}
