@@ -1,100 +1,22 @@
-# @rubics-code/agent-kit
+# agent-kit
 
-The machinery for an agent: tool groups, the approval gate, secret delivery, key loading (env, Infisical Agent Vault, Infisical identity), the agent loop, a terminal chat, a local web chat, and a container mode. An agent gives data; the Kit does the rest.
+The machinery for an agent, in Go, on Google ADK Go v2: tool groups, the approval gate, secret delivery, key loading (env, Infisical Agent Vault, Infisical identity), the agent loop, a terminal chat, the Agent Console, and a container mode. An agent gives its config and its own tools. The Kit does the rest.
 
 Each write tool goes through an approval gate: the operator sees a summary that code writes from the arguments, never the model, and must approve it. A new secret (a password, an API key) never goes into the conversation. It goes to the operator's terminal, or into Infisical.
 
-## Install
-
-Node 24 or later.
-
-```bash
-npm install @rubics-code/agent-kit
-```
-
-## Make a new agent
-
-```bash
-npx @rubics-code/agent-kit init scout
-```
-
-This makes `agents/scout/` with the agent as data (`src/agent.ts`), an example tool group with a write tool behind the approval gate, a system prompt, tests, evals, a Dockerfile, and an entrypoint for Agent Vault. `--dir` sets another folder, and `--operator` names who approves the actions (default: your git `user.name`). The agent is its own npm package with its own `package-lock.json`, which the Dockerfile needs.
-
-## An agent
-
-```ts
-import { readFileSync } from "node:fs";
-import { type AgentConfig, cloudflareGroup, infisicalGroup, runAgent } from "@rubics-code/agent-kit";
-
-export const SCOUT: AgentConfig = {
-  name: "Scout",
-  model: "deepseek/deepseek-v4-flash-0731",
-  groups: [cloudflareGroup, infisicalGroup],
-  system: readFileSync(new URL("../home/prompts/system.md", import.meta.url), "utf8"),
-  policy: { agent: "Scout", operator: "Greg", maxKeyLimitUsd: 20, infisical: { /* readablePath, writablePath, envLabel */ } },
-  infisical: { url: "https://secrets.example.com", projectId: "…", path: "/scout", env: () => "prod", tokenKey: "SCOUT_INFISICAL_TOKEN" },
-};
-
-await runAgent(SCOUT);
-```
-
-Run it with `node src/main.ts`. Node 24 runs TypeScript directly.
-
-## A tool group
-
-A group is one `ToolGroupDef` object: an id, a name, the service host (for Agent Vault), the env keys, a setup hint, the briefing guidance, `connect` (keys to client), and `tools` (client to tools). Make each write tool with `approvedTool`, so the operator must approve it. Add the group to the agent's `groups` list. A group can live in the agent's own repo.
-
-## Env variables
-
-`<PREFIX>` is the agent's name in upper case, or `envPrefix`.
-
-| Variable | Use |
-| --- | --- |
-| `<PREFIX>_MODEL` | Replaces the pinned model, for a test. |
-| `<PREFIX>_WEB_PORT` | The web chat port. Default 4141. |
-| `<PREFIX>_KEYS=user` | Skips the identity file and uses your own keys. |
-| `<PREFIX>_HEADLESS=1` | Container mode: no terminal, a health server, and new secrets go to Infisical. |
-| `<PREFIX>_HEALTH_PORT` | The health port in container mode. Default 8080. |
-
-## Container mode
-
-The web chat stays on `127.0.0.1` inside the container. Reach it with `kubectl port-forward`. `GET /healthz` answers on all addresses. A new secret with no `storeAt` goes to the Infisical folder `<infisical.path>/inbox` (or `secretInbox`). In an image, start the agent behind Agent Vault with the Infisical CLI. The CLI mints a session with a machine identity, then removes the identity before the agent starts:
-
-```sh
-exec infisical agent-vault run --no-skills -- \
-  env -u INFISICAL_UNIVERSAL_AUTH_CLIENT_ID -u INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET node src/main.ts
-```
-
-Set `INFISICAL_DOMAIN`, `INFISICAL_AGENT_VAULT_PROXY_ADDRESS`, `INFISICAL_AGENT_VAULT_PROJECT_ID`, `INFISICAL_AGENT_VAULT_ACCESS_BUNDLE`, `INFISICAL_UNIVERSAL_AUTH_CLIENT_ID` and `INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET`, and `NODE_USE_ENV_PROXY=1`. The `infisical/cli` image holds a static binary at `/bin/infisical` that you can copy into a `node:24-slim` image.
-
-## Build and checks
-
-| Command | What it does |
-| --- | --- |
-| `npm test` | The tests. `test/fixture.ts` is a test agent. |
-| `npm run type-check` | Type-checks `src/` and `test/`. |
-| `npm run build` | Compiles `src/` to `dist/` and copies the `.md` and `.html` files that the code reads. |
-| `npm run pack-check` | Packs the package, installs the tarball in an empty folder, runs a consumer, type-checks a consumer file, and makes an agent with `init` that must pass its own type-check and tests. |
-
-## Release
-
-Make a GitHub release with a tag `v<major>.<minor>.<patch>`, for example `v0.2.0`. The `release` workflow sets that version, runs the tests, and publishes to npm. `version` in `package.json` stays `0.0.0`: the tag is the version. A release that is marked as a prerelease goes to the npm tag `next`.
-
-The workflow uses trusted publishing (OIDC), so no npm token is stored, and npm adds provenance. The first release can use a short-lived `NPM_TOKEN` secret in the `npm` environment, because npm lets you add a trusted publisher only to a package that exists.
-
 Until 1.0, a minor version can break the interface.
 
-## The Go Kit and the Agent Console (in progress)
-
-The Kit is moving to Go, on Google ADK Go v2. The Go code is in this repo, next to the TypeScript package, and npm does not publish it:
+## Layout
 
 - `kit/`: the Kit packages. `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
+- `kit/groups`: the tool groups.
 - `cmd/devagent`: the dev agent. It serves A2A, the ADK REST API, the Kit endpoints and the console.
-- `web/`: the Agent Console, a React and Vite client that renders A2UI. The Go binary serves the built console with `go:embed`.
+- `web/`: the Agent Console, a React and Vite client that renders A2UI. The Go binary serves the built console with `go:embed`. This is the only TypeScript in the repo.
+- `spike/adk`: the ADK Go spike, its own Go module. The results are in `spike/adk/FINDINGS.md`.
 
 The console holds no key. It talks to an agent only over A2A and the Kit endpoints, and the agent keeps its own keys.
 
-### An agent in Go
+## An agent in Go
 
 An agent is plain Go code that imports the Kit and calls `run.Run`. There is no `init` command and no template: add the tools one at a time, as you need them. `cmd/devagent` is an example.
 
@@ -133,7 +55,7 @@ The tools are fixed at start. An agent never writes or changes its own tools at 
 
 On a laptop, the terminal chat starts only when stdin is a terminal. A new secret goes to that terminal, never to the model or a client.
 
-### Tool groups in Go
+## Tool groups in Go
 
 Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on when the agent holds its keys, or, in Agent Vault mode, when the session has a service for its host. Each group uses the Kit's HTTP client, so `HTTPS_PROXY` works. Each write tool is behind the approval gate, and code writes the approval text.
 
@@ -147,13 +69,13 @@ Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on whe
 
 A tool that makes a password or a key gives it to the secret sink, or to the secret store with `storeAt`. The model never sees the value.
 
-### Evals and the console in another module
+## Evals and the console in another module
 
 - `kit/fakes` has a fake of each service (Cloudflare, OpenRouter keys, MXroute, Infisical) as an `httptest` server. An agent's evals run the real model against these fakes, so an eval never changes a real account.
 - `run.Config.HTTPClient`, `Store` and `Secrets` replace the outside client, the secret store and the secret sink, for an eval. `tokens.Transport.Observe` gets the provider's usage of each model call.
 - An agent in another module gets the Kit with no console build. Build the console from the same commit (`npm ci && npm run build` in `web/`), and give the folder in `run.Config.ConsoleDir` or `<PREFIX>_CONSOLE_DIR`.
 
-### Auth
+## Auth
 
 On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
 
@@ -164,7 +86,7 @@ On any other address, the agent does not start without auth. It uses ADK's `serv
 
 `/healthz` listens on its own address and needs no auth. The ADK REST API runs with no per-user rule (`authz`), so any caller that passes auth can act as any user. That is enough for one operator, and not for a team.
 
-### Run the console on a laptop
+## Run the console on a laptop
 
 You need Go 1.27 and Node 24.
 
@@ -202,11 +124,11 @@ cd web && npm run dev
 
 Then open `http://127.0.0.1:5173`. To use an agent on another address, set `AGENT_URL` for Vite.
 
-### Connect another agent
+## Connect another agent
 
 Use **Connect an agent** in the sidebar, and enter the agent's address. The agent must let the console's origin call it. For the dev agent, give the origins with `-origins`, for example `-origins http://127.0.0.1:8080`. The browser stores only the agent's name, address and A2A endpoint.
 
-### Checks
+## Checks
 
 | Command | What it does |
 | --- | --- |
