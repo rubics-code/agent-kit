@@ -1,7 +1,7 @@
 package run
 
 import (
-	"crypto/subtle"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -11,10 +11,12 @@ import (
 	"slices"
 	"strings"
 
-	"google.golang.org/adk/v2/server/authn"
+	"github.com/a2aproject/a2a-go/v2/a2asrv"
 
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/identity"
+	"github.com/rubics-code/agent-kit/kit/policy"
 )
 
 // protect puts the Kit's checks in front of every endpoint:
@@ -25,10 +27,12 @@ import (
 //     page cannot reach the agent by DNS rebinding.
 //   - A form post is refused, because a browser sends one across sites with
 //     no preflight.
-//   - On an address that is not loopback, every request needs auth: a bearer
-//     token from <PREFIX>_TOKEN, or a header that a trusted proxy sets, named
-//     in <PREFIX>_TRUSTED_HEADER. With neither, the agent does not start.
-func protect(next http.Handler, cfg Config, e credentials.Environ) (http.Handler, error) {
+//   - On an address that is not loopback, every request needs auth (see
+//     authenticator). With no way to sign in, the agent does not start.
+//
+// Each request then carries an identity.Principal. On a loopback address it
+// is the local operator, who holds every scope.
+func protect(ctx context.Context, next http.Handler, cfg Config, e credentials.Environ, pol policy.Policy, client *http.Client) (http.Handler, error) {
 	loop := isLoopback(cfg.Addr)
 	allowed := map[string]bool{}
 	allowedHosts := map[string]bool{}
@@ -68,31 +72,78 @@ func protect(next http.Handler, cfg Config, e credentials.Environ) (http.Handler
 		next.ServeHTTP(w, r)
 	})
 	if loop {
-		return h, nil
+		return identity.Middleware(nil, nil, identity.LocalOperator(pol.Operator))(h), nil
 	}
-	a, err := authenticator(cfg, e)
+	a, err := authenticator(ctx, cfg, e, pol, client)
 	if err != nil {
 		return nil, err
 	}
-	return authn.Middleware(a)(h), nil
+	return identity.Middleware(a, pol.Access, nil)(h), nil
 }
 
-func authenticator(cfg Config, e credentials.Environ) (authn.Authenticator, error) {
+// authenticator gives the sign-in checks for an address that is not
+// loopback:
+//
+//   - <PREFIX>_TRUSTED_HEADER: a header that a trusted proxy sets with the
+//     user's name. When it is set, it is the only check.
+//   - The OIDC issuers in the policy's access.issuers.
+//   - The program tokens in the policy's access.tokens.
+//   - <PREFIX>_TOKEN (32 characters or more): the operator's bearer token.
+func authenticator(ctx context.Context, cfg Config, e credentials.Environ, pol policy.Policy, client *http.Client) (identity.Authenticator, error) {
 	if hdr := cfg.env(e, "TRUSTED_HEADER"); hdr != "" {
-		return authn.NewHeader(hdr), nil
+		return identity.Header{Name: hdr}, nil
+	}
+	var chain identity.Chain
+	if pol.Access != nil {
+		for _, is := range pol.Access.Issuers {
+			o, err := identity.NewOIDC(ctx, is, client)
+			if err != nil {
+				return nil, err
+			}
+			chain = append(chain, o)
+		}
+		if pol.Access.HasTokens() {
+			chain = append(chain, pol.Access.Tokens())
+		}
 	}
 	token := cfg.env(e, "TOKEN")
-	if len(token) < 32 {
-		return nil, fmt.Errorf("the agent listens on %s, which is not loopback, so it needs auth: set %s_TOKEN (32 characters or more) or %s_TRUSTED_HEADER",
+	switch {
+	case len(token) >= 32:
+		chain = append(chain, identity.OperatorToken{Token: token, Name: pol.Operator})
+	case token != "":
+		return nil, fmt.Errorf("%s_TOKEN must be 32 characters or more", cfg.EnvPrefix)
+	}
+	if len(chain) == 0 {
+		return nil, fmt.Errorf("the agent listens on %s, which is not loopback, so it needs auth: set %s_TOKEN (32 characters or more) or %s_TRUSTED_HEADER, or add access.issuers or access.tokens to the policy",
 			cfg.Addr, cfg.EnvPrefix, cfg.EnvPrefix)
 	}
-	return authn.NewCustom(func(r *http.Request) (*authn.Caller, error) {
-		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			return nil, fmt.Errorf("%w: a bearer token is needed", authn.ErrUnauthenticated)
-		}
-		return &authn.Caller{UserID: "operator"}, nil
-	}), nil
+	return chain, nil
+}
+
+// a2aUser gives the A2A server the caller's id, so that the A2A tasks and
+// the ADK session belong to that user. For the local operator it gives
+// nothing, and ADK keeps one user for each A2A context, as before.
+type a2aUser struct {
+	a2asrv.PassthroughCallInterceptor
+}
+
+func (a2aUser) Before(ctx context.Context, callCtx *a2asrv.CallContext, _ *a2asrv.Request) (context.Context, any, error) {
+	if p, ok := identity.FromContext(ctx); ok && !p.Local {
+		callCtx.User = a2asrv.NewAuthenticatedUser(p.ID, nil)
+	}
+	return ctx, nil, nil
+}
+
+// whoami answers GET /kit/whoami: the caller's id, roles and scopes.
+func whoami(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	p, ok := identity.FromContext(r.Context())
+	if !ok {
+		http.Error(w, "no principal", http.StatusUnauthorized)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(p)
 }
 
 func sameOrigin(origin, host string) bool {

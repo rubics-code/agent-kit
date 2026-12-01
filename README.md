@@ -8,7 +8,7 @@ Until 1.0, a minor version can break the interface.
 
 ## Layout
 
-- `kit/`: the Kit packages. `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
+- `kit/`: the Kit packages. `identity` (who calls, and their scopes), `access` (the scope check for each tool call), `audit` (the record of each tool call), `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
 - `kit/groups`: the tool groups.
 - `cmd/devagent`: the dev agent. It serves A2A, the ADK REST API, the Kit endpoints and the console.
 - `web/`: the Agent Console, a React and Vite client that renders A2UI. The Go binary serves the built console with `go:embed`. This is the only TypeScript in the repo.
@@ -39,7 +39,8 @@ The tools are fixed at start. An agent never writes or changes its own tools at 
 - It reads the keys in one of three modes: env, Agent Vault, or an Infisical identity (`IdentityFile`).
 - It turns on the tool groups, puts each write tool behind the approval gate, and makes the briefing from the home.
 - It keeps the instruction and the core tools fixed for the provider's cache. With `ToolSearch`, the other tools wait behind `search_tools`. A long thread is compacted.
-- It serves A2A, the ADK REST API, the Kit endpoints (`/kit/info`, `/kit/dashboard`, `/kit/transcribe`) and the console.
+- It serves A2A, the ADK REST API, the Kit endpoints (`/kit/info`, `/kit/whoami`, `/kit/dashboard`, `/kit/transcribe`) and the console.
+- It checks the caller's scopes before each tool call, and writes each call to the audit log (see Auth and access).
 
 | Variable | What it does |
 | --- | --- |
@@ -75,16 +76,59 @@ A tool that makes a password or a key gives it to the secret sink, or to the sec
 - `run.Config.HTTPClient`, `Store` and `Secrets` replace the outside client, the secret store and the secret sink, for an eval. `tokens.Transport.Observe` gets the provider's usage of each model call.
 - An agent in another module gets the Kit with no console build. Build the console from the same commit (`npm ci && npm run build` in `web/`), and give the folder in `run.Config.ConsoleDir` or `<PREFIX>_CONSOLE_DIR`.
 
-## Auth
+## Auth and access
 
-On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
+Each request has a principal: the caller's id, roles and scopes (`kit/identity`). Each tool needs scopes, and the Kit checks them before each tool call (`kit/access`). The rule: an agent never has more permission than the user who asks.
 
-On any other address, the agent does not start without auth. It uses ADK's `server/authn`, and there are two choices:
+**On a loopback address**, the caller is the local operator, who holds every scope. The agent refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
 
-- **A bearer token**: set `<PREFIX>_TOKEN` (32 characters or more). Each request needs `Authorization: Bearer <token>`. This is for programs, such as another agent or a script.
-- **A trusted header**: set `<PREFIX>_TRUSTED_HEADER`, for example `X-Auth-Request-User`. Use it only behind a proxy that does the sign-in and sets that header. A person in a browser needs this, because the console cannot send a bearer token. The proxy must remove the header from the client's request, or a client could set it.
+**On any other address**, the agent does not start without a way to sign in. The choices are:
 
-`/healthz` listens on its own address and needs no auth. The ADK REST API runs with no per-user rule (`authz`), so any caller that passes auth can act as any user. That is enough for one operator, and not for a team.
+- **OIDC tokens**: the issuers in the policy's `access.issuers`. The Kit checks the signature against the issuer's keys, and the issuer, the audience and the expiry. Use it for Cloudflare Access, Firebase Auth or Google. The id of the principal starts with the issuer's name, for example `staff:sam@example.com`, so two issuers cannot give the same id.
+- **Program tokens**: the policy's `access.tokens`. The policy holds only the SHA-256 of each token (`identity.HashToken`). The id is `token:<name>`.
+- **The operator token**: `<PREFIX>_TOKEN` (32 characters or more). The id is `operator`.
+- **A trusted header**: `<PREFIX>_TRUSTED_HEADER`, for example `X-Auth-Request-User`. Use it only behind a proxy that does the sign-in and removes the header from the client's request. When it is set, it is the only check.
+
+A bad token stops the check. It never falls through to a weaker check.
+
+### Roles and scopes
+
+Put an `access` part in `policy.json`:
+
+```json
+{
+  "access": {
+    "issuers": [{"name": "staff", "issuer": "https://team.cloudflareaccess.com", "audience": "<aud tag>",
+                 "jwks": "https://team.cloudflareaccess.com/cdn-cgi/access/certs",
+                 "header": "Cf-Access-Jwt-Assertion", "userClaim": "email", "roles": ["staff"]}],
+    "roles":  {"staff": ["inventory:read"], "manager": ["inventory:*", "xero:read"]},
+    "users":  {"staff:sam@example.com": ["manager"]},
+    "tokens": [{"name": "stock-bot", "sha256": "<hex>", "roles": ["staff"]}]
+  }
+}
+```
+
+A scope pattern can end in `:*`, and `*` allows every scope. An unknown field, role or scope is an error at start, so a typo cannot give a permission. Without an `access` part, the agent is in single-operator mode: every caller who passes auth holds every scope. That is enough for one operator, and not for a team.
+
+The default scopes of a tool:
+
+| Tool | Scope |
+| --- | --- |
+| A tool of a group | `<group>:read`, or `<group>:write` when a person must approve it |
+| An agent's own tool | `agent:read` or `agent:write` |
+| `put_dashboard_card` | `dashboard:write` |
+| `search_tools` | none |
+
+A write tool can name its own scopes (`approval.Spec.Scopes`), and `run.Config.ToolScopes` replaces the scopes of any tool by name.
+
+### What the Kit checks
+
+- **Each tool call.** The caller must hold the tool's scopes. Otherwise the tool does not run, and the model gets the reason.
+- **Each approval.** The check runs again when the tool runs with the answer. So the person who approves must hold the scope at that time.
+- **Each session.** A caller acts only as its own user id, over the ADK REST API (`/api`) and over A2A. A caller cannot read another user's sessions or A2A tasks.
+- **The audit log.** Each tool call goes to the `kit_audit` table and to slog (and so to OTLP): the time, the user, the tool, the hash of the arguments, the outcome (`denied`, `approval_requested`, `rejected`, `done`, `failed`) and the approver. The log is only added to, and an agent cannot turn it off.
+
+`GET /kit/whoami` gives the caller's id, roles and scopes. `/healthz` listens on its own address and needs no auth.
 
 ## Run the console on a laptop
 

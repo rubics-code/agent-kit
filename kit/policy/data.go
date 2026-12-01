@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/rubics-code/agent-kit/kit/identity"
 )
 
 // Data is a policy as a JSON file, for example policy.json in the agent's
@@ -27,6 +29,10 @@ type Data struct {
 			Env  string `json:"env"`
 		} `json:"envs"`
 	} `json:"infisical"`
+	// Access gives the sign-in issuers, the roles, and the scopes of each
+	// role. Without it, the agent is in single-operator mode: every caller
+	// who passes auth holds every scope.
+	Access *identity.AccessData `json:"access,omitempty"`
 }
 
 var segment = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -174,10 +180,19 @@ func FromData(d Data) (Policy, error) {
 		errs = append(errs, err)
 		envs = append(envs, envRule{p, e.Env})
 	}
+	var access *identity.Access
+	if d.Access != nil {
+		a, err := identity.NewAccess(*d.Access)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("access: %w", err))
+		}
+		access = a
+	}
 	if err := errors.Join(errs...); err != nil {
 		return Policy{}, err
 	}
 	return Policy{
+		Access:         access,
 		Agent:          d.Agent,
 		Operator:       d.Operator,
 		MaxKeyLimitUSD: d.MaxKeyLimitUSD,

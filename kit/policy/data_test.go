@@ -85,3 +85,19 @@ func TestLoadsAPolicyFile(t *testing.T) {
 		t.Fatal("a missing file passed")
 	}
 }
+
+func TestParsesTheAccessPart(t *testing.T) {
+	p, err := Parse([]byte(`{"agent":"A","operator":"Sam","access":{
+		"roles":{"staff":["inventory:read"]},
+		"users":{"staff:sam@example.com":["staff"]},
+		"issuers":[{"name":"staff","issuer":"https://team.cloudflareaccess.com","audience":"aud","header":"Cf-Access-Jwt-Assertion","userClaim":"email"}]}}`))
+	if err != nil || p.Access == nil || len(p.Access.Issuers) != 1 {
+		t.Fatal(p, err)
+	}
+	if _, err := Parse([]byte(`{"agent":"A","operator":"Sam","access":{"roles":{"staff":["inventory:read"]},"user":{}}}`)); err == nil {
+		t.Fatal("an unknown field in access must be an error")
+	}
+	if _, err := Parse([]byte(`{"agent":"A","operator":"Sam","access":{"roles":{"staff":["Inventory"]}}}`)); err == nil {
+		t.Fatal("a bad scope must be an error")
+	}
+}

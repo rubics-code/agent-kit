@@ -39,6 +39,10 @@ type Spec[A, D any] struct {
 	InputSchema *jsonschema.Schema
 	// Policy gives the rejection copy.
 	Policy policy.Policy
+	// Scopes, when it is not empty, replaces the default scopes that a caller
+	// needs for this tool (see kit/access). The caller and the person who
+	// approves both need them.
+	Scopes []string
 	// Prepare does the reads that the summary needs. It runs again when the
 	// person answers, so it must have no side effect.
 	Prepare func(ctx agent.Context, args A) (Prep[D], error)
@@ -56,9 +60,13 @@ type fnTool interface {
 type gated struct {
 	fnTool
 	policy policy.Policy
+	scopes []string
 }
 
 func (gated) RequiresApproval() bool { return true }
+
+// Scopes gives the tool's own scopes, or nil for the default.
+func (g gated) Scopes() []string { return g.scopes }
 
 // Run answers a rejection with the policy's copy, before the inner tool runs.
 // ADK's own answer would be a bare error.
@@ -125,7 +133,7 @@ func Tool[A, D any](s Spec[A, D]) (tool.Tool, error) {
 	if !ok {
 		return nil, fmt.Errorf("the ADK function tool %s has an unexpected type %T", s.Name, inner)
 	}
-	return gated{fnTool: f, policy: s.Policy}, nil
+	return gated{fnTool: f, policy: s.Policy, scopes: append([]string(nil), s.Scopes...)}, nil
 }
 
 func toMap(v any) (map[string]any, error) {
