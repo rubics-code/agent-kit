@@ -16,6 +16,8 @@ Until 1.0, a minor version can break the interface.
 
 The console holds no key. It talks to an agent only over A2A and the Kit endpoints, and the agent keeps its own keys.
 
+`docs/clients.md` tells how a client connects to an agent, and gives the plan for other clients (a native app, Slack and Teams).
+
 ## An agent in Go
 
 An agent is plain Go code that imports the Kit and calls `run.Run`. There is no `init` command and no template: add the tools one at a time, as you need them. `cmd/devagent` is an example.
