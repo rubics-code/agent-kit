@@ -15,6 +15,7 @@ import (
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/glebarez/sqlite"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -77,9 +78,24 @@ func (a *Agent) Close() error {
 	return sqlDB.Close()
 }
 
-func openDB(path string) (*gorm.DB, error) {
-	return gorm.Open(sqlite.Open(path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_txlock=immediate"),
-		&gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+// openDB opens Postgres when db is a postgres:// or postgresql:// URL, and
+// a SQLite file otherwise. An error never holds the URL, because the URL can
+// hold a password.
+func openDB(db string) (*gorm.DB, error) {
+	cfg := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
+	if IsPostgres(db) {
+		g, err := gorm.Open(postgres.Open(db), cfg)
+		if err != nil {
+			return nil, fmt.Errorf("open the Postgres database: %w", err)
+		}
+		return g, nil
+	}
+	return gorm.Open(sqlite.Open(db+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_txlock=immediate"), cfg)
+}
+
+// IsPostgres is true when db is a Postgres URL.
+func IsPostgres(db string) bool {
+	return strings.HasPrefix(db, "postgres://") || strings.HasPrefix(db, "postgresql://")
 }
 
 // keys gets the keys in the mode that the environment shows. Agent Vault
