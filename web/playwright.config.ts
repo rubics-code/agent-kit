@@ -16,6 +16,14 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
+      testIgnore: /phone\.spec\.ts/,
+    },
+    {
+      // A phone: touch, a small screen and a mobile user agent. CI installs
+      // Chromium only, so this is an Android phone, not iOS Safari.
+      name: "phone",
+      use: { ...devices["Pixel 7"] },
+      testMatch: /phone\.spec\.ts/,
     },
   ],
   webServer: [
