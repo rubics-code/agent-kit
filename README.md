@@ -185,7 +185,7 @@ Use **Connect an agent** in the sidebar, and enter the agent's address. The agen
 | --- | --- |
 | `go test ./...` | The Kit packages, the dev agent and the embed handler. |
 | `npm test` in `web/` | vitest for the client logic and the Kit catalog. |
-| `npm run e2e` in `web/` | Playwright against the dev agent with the fake model, through Vite. |
+| `npm run e2e` in `web/` | Playwright against the dev agent with the fake model, through Vite: a desktop run, and a phone run (`e2e/phone.spec.ts`, Pixel 7 with touch). |
 | `npm run e2e:embed` in `web/` | Playwright against one binary with the embedded console. Run `npm run build` first. |
 
 No test calls a model provider. Notes on the bundle size and the open `npm audit` findings are in `web/README.md`.
