@@ -66,7 +66,7 @@ func config(t *testing.T, n *notebook) Config {
 		Policy:      &policy.Policy{Agent: "Example", Operator: "Sam"},
 		Tools:       n.tools,
 		Addr:        "127.0.0.1:0",
-		DB:          filepath.Join(t.TempDir(), "agent.db"),
+		DB:          testDB(t),
 		Origins:     []string{"http://localhost:5173"},
 	}
 }

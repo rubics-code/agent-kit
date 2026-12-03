@@ -93,7 +93,7 @@ func (s *Store) Update(ctx context.Context, req *ts.UpdateRequest) (ts.TaskVersi
 	var version ts.TaskVersion
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var cur row
-		if err := tx.Where("id = ? AND user = ?", string(req.Task.ID), user).First(&cur).Error; err != nil {
+		if err := tx.Where(map[string]any{"id": string(req.Task.ID), "user": user}).First(&cur).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return a2a.ErrTaskNotFound
 			}
@@ -124,7 +124,7 @@ func (s *Store) Get(ctx context.Context, id a2a.TaskID) (*ts.StoredTask, error) 
 		return nil, fmt.Errorf("taskstore auth failed: %w", err)
 	}
 	var r row
-	if err := s.db.WithContext(ctx).Where("id = ? AND user = ?", string(id), user).First(&r).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where(map[string]any{"id": string(id), "user": user}).First(&r).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, a2a.ErrTaskNotFound
 		}
@@ -150,7 +150,9 @@ func (s *Store) List(ctx context.Context, req *a2a.ListTasksRequest) (*a2a.ListT
 	} else if size < 1 || size > 100 {
 		return nil, fmt.Errorf("page size must be between 1 and 100, got %d: %w", size, a2a.ErrInvalidRequest)
 	}
-	q := s.db.WithContext(ctx).Model(&row{}).Where("user = ?", user)
+	// A map condition quotes the column name. "user" is a reserved word in
+	// Postgres, where a plain user = ? compares with CURRENT_USER.
+	q := s.db.WithContext(ctx).Model(&row{}).Where(map[string]any{"user": user})
 	if req.ContextID != "" {
 		q = q.Where("context_id = ?", req.ContextID)
 	}

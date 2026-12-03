@@ -49,13 +49,21 @@ The tools are fixed at start. An agent never writes or changes its own tools at 
 | `<PREFIX>_ADDR` | Where the console and A2A listen. Default `127.0.0.1:4141`. |
 | `<PREFIX>_TOKEN` | The bearer token, when the address is not loopback. |
 | `<PREFIX>_TRUSTED_HEADER` | A header that a trusted proxy sets with the user's name, when the address is not loopback. |
-| `<PREFIX>_MODEL`, `<PREFIX>_DB` | Replace the model id and the SQLite file. |
+| `<PREFIX>_MODEL`, `<PREFIX>_DB` | Replace the model id and the database. The database is a SQLite file, or a `postgres://` URL. |
 | `<PREFIX>_KEYS=user` | Use the caller's own keys, not the identity file. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, logs and metrics over OTLP. Each model call adds its tokens (input, output, cached, reasoning) to `gen_ai.client.token.usage`, and its cost to `kit.llm.cost`. |
 
 `<PREFIX>` is the agent's name in upper case, or `Config.EnvPrefix`.
 
 On a laptop, the terminal chat starts only when stdin is a terminal. A new secret goes to that terminal, never to the model or a client.
+
+## Postgres
+
+Set `run.Config.DB` or `<PREFIX>_DB` to a `postgres://` URL, and the Kit keeps the sessions, the A2A tasks and the dashboard in Postgres. Use Postgres for an agent that holds business records, so that you can back them up and report on them. An error never shows the URL, because the URL can hold a password.
+
+An agent's own tables go in the same database through `Kit.DB`. Put them in a schema of their own (for example `ops`), and keep their migrations in the agent's repo.
+
+The store tests run on SQLite. To run them on Postgres too, set `KIT_TEST_POSTGRES` to a `postgres://` URL. Each test makes its own schema and drops it at the end. CI does this with a Postgres service.
 
 ## Model providers
 

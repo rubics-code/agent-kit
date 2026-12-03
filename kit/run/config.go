@@ -81,7 +81,9 @@ type Config struct {
 	Addr string
 	// HealthAddr is where /healthz listens in a container. Default :8080.
 	HealthAddr string
-	// DB is the SQLite file. Default <name>.db.
+	// DB is the database: a SQLite file, or a postgres:// URL. Default
+	// <name>.db. <PREFIX>_DB replaces it. Use Postgres for business records,
+	// so that you can back them up and report on them.
 	DB string
 	// Origins are the browser origins that may call the agent from another origin.
 	Origins []string
