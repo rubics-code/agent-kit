@@ -38,6 +38,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/group"
 	"github.com/rubics-code/agent-kit/kit/infisical"
 	"github.com/rubics-code/agent-kit/kit/policy"
+	"github.com/rubics-code/agent-kit/kit/providers"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 	"github.com/rubics-code/agent-kit/kit/taskstore"
 	"github.com/rubics-code/agent-kit/kit/tokens"
@@ -257,7 +258,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		if err != nil {
 			return err
 		}
-		mc := &http.Client{Transport: &tokens.Transport{Base: client.Transport, Meter: meter}}
+		mc := &http.Client{Transport: &tokens.Transport{Base: providers.Client(client, cfg.Providers).Transport, Meter: meter}}
 		m, err = openaimodel.NewModel(ctx, cfg.Model, &openaimodel.ClientConfig{APIKey: key, BaseURL: cfg.BaseURL, API: openaimodel.APIChatCompletions, HTTPClient: mc})
 		if err != nil {
 			return err
@@ -266,7 +267,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	stt := cfg.Transcriber
 	if stt == nil {
 		key, _ := creds.Get(cfg.ModelKey)
-		stt = transcribe.OpenRouter{APIKey: key, BaseURL: cfg.BaseURL, Model: cfg.TranscribeModel, Client: client}
+		stt = transcribe.OpenRouter{APIKey: key, BaseURL: cfg.BaseURL, Model: cfg.TranscribeModel, Client: providers.Client(client, cfg.Providers)}
 	}
 
 	core, err := coreTools(cfg.CoreTools, tools, a.Statuses)
