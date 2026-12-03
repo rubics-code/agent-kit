@@ -30,6 +30,20 @@ jobs:
   # runs them against one binary with the console embedded.
   console:
     runs-on: ubuntu-latest
+    # The store tests run on SQLite, and again on this Postgres.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: kittest
+          POSTGRES_DB: kit
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -38,6 +52,10 @@ jobs:
       - run: test -z "$(gofmt -l cmd kit web/embed.go web/embed_test.go)"
       - run: go vet ./...
       - run: go test ./...
+      - name: Store tests on Postgres
+        run: go test ./kit/run/ ./kit/taskstore/ ./kit/dashboard/
+        env:
+          KIT_TEST_POSTGRES: postgres://postgres:kittest@127.0.0.1:5432/kit?sslmode=disable
       - uses: actions/setup-node@v7
         with:
           node-version: 24

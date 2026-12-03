@@ -3,23 +3,17 @@ package taskstore
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
 	ts "github.com/a2aproject/a2a-go/v2/a2asrv/taskstore"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+
+	"github.com/rubics-code/agent-kit/kit/internal/kittest"
 )
 
 func open(t *testing.T, path string, user string) *Store {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(db, func(context.Context) (string, error) { return user, nil })
+	s, err := New(kittest.Open(t, path), func(context.Context) (string, error) { return user, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +26,7 @@ func task(id, ctx string, state a2a.TaskState) *a2a.Task {
 }
 
 func TestTaskStaysThroughReopen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "t.db")
+	path := kittest.DSN(t)
 	s := open(t, path, "u")
 	ctx := t.Context()
 	if v, err := s.Create(ctx, task("t1", "c1", a2a.TaskStateSubmitted)); err != nil || v != 1 {
@@ -59,7 +53,7 @@ func TestTaskStaysThroughReopen(t *testing.T) {
 }
 
 func TestListPagesNewestFirst(t *testing.T) {
-	s := open(t, filepath.Join(t.TempDir(), "t.db"), "u")
+	s := open(t, kittest.DSN(t), "u")
 	ctx := t.Context()
 	for _, id := range []string{"a", "b", "c"} {
 		if _, err := s.Create(ctx, task(id, "c1", a2a.TaskStateCompleted)); err != nil {
@@ -75,7 +69,7 @@ func TestListPagesNewestFirst(t *testing.T) {
 	if err != nil || len(p2.Tasks) != 1 || p2.NextPageToken != "" {
 		t.Fatalf("page 2: %+v %v", p2, err)
 	}
-	if _, err := open(t, filepath.Join(t.TempDir(), "x.db"), "").List(ctx, &a2a.ListTasksRequest{}); !errors.Is(err, a2a.ErrUnauthenticated) {
+	if _, err := open(t, kittest.DSN(t), "").List(ctx, &a2a.ListTasksRequest{}); !errors.Is(err, a2a.ErrUnauthenticated) {
 		t.Fatalf("anonymous list: %v", err)
 	}
 }

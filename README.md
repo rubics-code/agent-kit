@@ -16,6 +16,8 @@ Until 1.0, a minor version can break the interface.
 
 The console holds no key. It talks to an agent only over A2A and the Kit endpoints, and the agent keeps its own keys.
 
+`docs/clients.md` tells how a client connects to an agent, and gives the plan for other clients (a native app, Slack and Teams).
+
 ## An agent in Go
 
 An agent is plain Go code that imports the Kit and calls `run.Run`. There is no `init` command and no template: add the tools one at a time, as you need them. `cmd/devagent` is an example.
@@ -48,13 +50,31 @@ The tools are fixed at start. An agent never writes or changes its own tools at 
 | `<PREFIX>_ADDR` | Where the console and A2A listen. Default `127.0.0.1:4141`. |
 | `<PREFIX>_TOKEN` | The bearer token, when the address is not loopback. |
 | `<PREFIX>_TRUSTED_HEADER` | A header that a trusted proxy sets with the user's name, when the address is not loopback. |
-| `<PREFIX>_MODEL`, `<PREFIX>_DB` | Replace the model id and the SQLite file. |
+| `<PREFIX>_MODEL`, `<PREFIX>_DB` | Replace the model id and the database. The database is a SQLite file, or a `postgres://` URL. |
 | `<PREFIX>_KEYS=user` | Use the caller's own keys, not the identity file. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, logs and metrics over OTLP. Each model call adds its tokens (input, output, cached, reasoning) to `gen_ai.client.token.usage`, and its cost to `kit.llm.cost`. |
 
 `<PREFIX>` is the agent's name in upper case, or `Config.EnvPrefix`.
 
 On a laptop, the terminal chat starts only when stdin is a terminal. A new secret goes to that terminal, never to the model or a client.
+
+## Postgres
+
+Set `run.Config.DB` or `<PREFIX>_DB` to a `postgres://` URL, and the Kit keeps the sessions, the A2A tasks and the dashboard in Postgres. Use Postgres for an agent that holds business records, so that you can back them up and report on them. An error never shows the URL, because the URL can hold a password.
+
+An agent's own tables go in the same database through `Kit.DB`. Put them in a schema of their own (for example `ops`), and keep their migrations in the agent's repo.
+
+The store tests run on SQLite. To run them on Postgres too, set `KIT_TEST_POSTGRES` to a `postgres://` URL. Each test makes its own schema and drops it at the end. CI does this with a Postgres service.
+
+## Model providers
+
+OpenRouter sends one model id to many providers, and each provider has its own data policy. An agent that sees business data sets `run.Config.Providers` (package `kit/providers`):
+
+```go
+Providers: providers.Rules{DenyDataCollection: true, ZeroRetention: true},
+```
+
+The Kit adds the rules to the `provider` object of each model call and each speech-to-text call: `data_collection: "deny"`, `zdr: true`, and `only` when `Rules.Only` lists provider slugs. The rules win over the same keys in a request. When no provider of the model matches the rules, OpenRouter refuses the call, and the Kit does not try a provider outside the rules. Pick a model that has a provider which matches. The provider of each call is in the telemetry as `gen_ai.provider.name`.
 
 ## Tool groups in Go
 

@@ -19,6 +19,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/group"
 	"github.com/rubics-code/agent-kit/kit/policy"
+	"github.com/rubics-code/agent-kit/kit/providers"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 	"github.com/rubics-code/agent-kit/kit/transcribe"
 )
@@ -34,6 +35,10 @@ type Config struct {
 	ModelKey string
 	// BaseURL is the OpenAI-compatible endpoint. Default OpenRouter.
 	BaseURL string
+	// Providers are the OpenRouter provider rules for each model call and
+	// each speech-to-text call, for example no data collection and zero
+	// data retention. An agent that sees business data sets them.
+	Providers providers.Rules
 	// LLM replaces the model, for tests and for a dev agent with no key.
 	LLM model.LLM
 	// Transcriber replaces the speech-to-text client.
@@ -81,7 +86,9 @@ type Config struct {
 	Addr string
 	// HealthAddr is where /healthz listens in a container. Default :8080.
 	HealthAddr string
-	// DB is the SQLite file. Default <name>.db.
+	// DB is the database: a SQLite file, or a postgres:// URL. Default
+	// <name>.db. <PREFIX>_DB replaces it. Use Postgres for business records,
+	// so that you can back them up and report on them.
 	DB string
 	// Origins are the browser origins that may call the agent from another origin.
 	Origins []string

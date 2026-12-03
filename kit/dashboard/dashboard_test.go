@@ -4,23 +4,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	"github.com/rubics-code/agent-kit/kit/internal/kittest"
 )
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "d.db")), &gorm.Config{Logger: logger.Discard})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := New(db, "devagent")
+	s, err := New(kittest.Open(t, kittest.DSN(t)), "devagent")
 	if err != nil {
 		t.Fatal(err)
 	}
