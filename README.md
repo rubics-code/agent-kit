@@ -99,12 +99,43 @@ A tool that makes a password or a key gives it to the secret sink, or to the sec
 
 On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
 
-On any other address, the agent does not start without auth. It uses ADK's `server/authn`, and there are two choices:
+On any other address, the agent does not start without auth. It uses ADK's `server/authn`, and there are three choices:
 
+- **Cloudflare Access, with users and roles** (`run.Config.Access`): for a small team. See the next section.
 - **A bearer token**: set `<PREFIX>_TOKEN` (32 characters or more). Each request needs `Authorization: Bearer <token>`. This is for programs, such as another agent or a script.
 - **A trusted header**: set `<PREFIX>_TRUSTED_HEADER`, for example `X-Auth-Request-User`. Use it only behind a proxy that does the sign-in and sets that header. A person in a browser needs this, because the console cannot send a bearer token. The proxy must remove the header from the client's request, or a client could set it.
 
-`/healthz` listens on its own address and needs no auth. The ADK REST API runs with no per-user rule (`authz`), so any caller that passes auth can act as any user. That is enough for one operator, and not for a team.
+`/healthz` listens on its own address and needs no auth. With a bearer token or a trusted header, the ADK REST API runs with no per-user rule (`authz`), so any caller that passes auth can act as any user. That is enough for one operator, and not for a team. For a team, use Cloudflare Access.
+
+### Cloudflare Access, users and roles
+
+Cloudflare Access proves who a person is. The agent decides what that person may do:
+
+```go
+Access: &run.Access{
+	TeamDomain: "example.cloudflareaccess.com", // <PREFIX>_ACCESS_TEAM
+	Audience:   "<the application's AUD tag>",  // <PREFIX>_ACCESS_AUD
+	Admin:      "you@example.com",              // <PREFIX>_ADMIN_EMAIL: the first admin
+	Rules: users.Rules{
+		Roles: []string{"admin", "owner", "brewer"}, // the first role is the admin
+		Tools: map[string][]string{
+			"count_stock":   {"brewer", "owner"},
+			"group:shopify": {"owner"}, // every tool of a group
+		},
+	},
+},
+```
+
+- The agent verifies the `Cf-Access-Jwt-Assertion` JWT itself: the signature (the team's keys, cached for an hour), the issuer, the audience (AUD tag) and the time. It never trusts the plain email header, so a request that reaches the agent by another path fails with 401.
+- The agent keeps its own users in its database (`kit_users`): an email and one role. A person whom Access lets in, but who is not a user, gets 403 and a short message. An Access service token signs in with its common name.
+- At start, when the agent has no admin, the Kit adds `Admin` as the first admin. The agent does not start without an admin.
+- The admin role may use every tool. Another role may use a tool only when `Rules.Tools` names it for that tool or its group. `put_dashboard_card` and `search_tools` are for every role. A tool that no rule names is for the admin only.
+- Each role gets its own tool list, so the model never sees a tool of another role. A call to such a tool is refused too.
+- The admin has three user tools: `kit_list_users`, and `kit_put_user` and `kit_remove_user` behind the approval gate. The agent keeps at least one admin. Add a person to the Access policy too.
+- Each user has their own sessions and A2A tasks. The ADK REST API refuses the sessions of another user (`authz.NewStrict`).
+- `/kit/info` gives the caller's email, role and tools.
+
+On a loopback address, Access is off: the agent has no auth and every tool, as before.
 
 ## Run the console on a laptop
 
