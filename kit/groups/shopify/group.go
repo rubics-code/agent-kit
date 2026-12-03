@@ -32,7 +32,7 @@ const (
 const setup = "Add SHOPIFY_STORE, and SHOPIFY_CLIENT_ID with SHOPIFY_CLIENT_SECRET (or SHOPIFY_ADMIN_TOKEN), to the agent's secrets, " +
 	"add the store to shopify.stores in policy.json, then restart the agent."
 
-// Group is the Shopify tool group. It reads only.
+// Group is the Shopify tool group. Each write is behind the approval gate.
 var Group = group.New(group.Def[*Client]{
 	ID:       "shopify",
 	Name:     "Shopify",
@@ -484,5 +484,35 @@ func tools(c *Client, shared group.Shared) ([]tool.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []tool.Tool{shop, products, locations, inventory, orders}, nil
+	channels, err := read("shopify_list_channels", "List the sales channels (for example Point of Sale and the online store).", nil,
+		func(ctx agent.Context, _ struct{}) (map[string]any, error) {
+			cs, err := api.Channels(ctx)
+			return map[string]any{"channels": cs}, err
+		})
+	if err != nil {
+		return nil, err
+	}
+	definition, err := read("shopify_get_metaobject_definition",
+		"Get the fields of a metaobject type (for example beer): each key, name, type, whether it is required, and its allowed values.", nil,
+		func(ctx agent.Context, a typeArgs) (Definition, error) { return api.Definition(ctx, a.Type) })
+	if err != nil {
+		return nil, err
+	}
+	metaobjects, err := read("shopify_list_metaobjects", "List the entries of a metaobject type (for example beer), with their status and values.", nil,
+		func(ctx agent.Context, a typeArgs) (map[string]any, error) {
+			ms, err := api.Metaobjects(ctx, a.Type, 50)
+			return map[string]any{"entries": ms}, err
+		})
+	if err != nil {
+		return nil, err
+	}
+	writes, err := writeTools(api, shared)
+	if err != nil {
+		return nil, err
+	}
+	return append([]tool.Tool{shop, products, locations, inventory, orders, channels, definition, metaobjects}, writes...), nil
+}
+
+type typeArgs struct {
+	Type string `json:"type" jsonschema:"The metaobject type, for example beer."`
 }

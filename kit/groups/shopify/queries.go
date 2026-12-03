@@ -60,3 +60,100 @@ const ordersQuery = `query Orders($first: Int!, $after: String, $query: String) 
     }
   }
 }`
+
+const findVariantsQuery = `query FindVariants($query: String!) {
+  productVariants(first: 2, query: $query) {
+    nodes { id displayName sku inventoryItem { id } }
+  }
+}`
+
+const variantByIDQuery = `query VariantByID($id: ID!) {
+  productVariant(id: $id) { id displayName sku inventoryItem { id } }
+}`
+
+const variantStockQuery = `query VariantStock($id: ID!, $locationId: ID!) {
+  productVariant(id: $id) {
+    id
+    inventoryItem {
+      id tracked
+      inventoryLevel(locationId: $locationId) {
+        quantities(names: ["available"]) { name quantity }
+      }
+    }
+  }
+}`
+
+const setStockMutation = `mutation SetStock($input: InventorySetQuantitiesInput!, $key: String!) {
+  inventorySetQuantities(input: $input) @idempotent(key: $key) {
+    inventoryAdjustmentGroup { reason }
+    userErrors { code field message }
+  }
+}`
+
+const adjustStockMutation = `mutation AdjustStock($input: InventoryAdjustQuantitiesInput!, $key: String!) {
+  inventoryAdjustQuantities(input: $input) @idempotent(key: $key) {
+    inventoryAdjustmentGroup { reason }
+    userErrors { code field message }
+  }
+}`
+
+const createProductMutation = `mutation CreateProduct($input: ProductSetInput!, $key: String!) {
+  productSet(synchronous: true, input: $input) @idempotent(key: $key) {
+    product { id title handle status }
+    userErrors { code field message }
+  }
+}`
+
+const publicationsQuery = `query Publications {
+  publications(first: 20) {
+    nodes { id catalog { title } }
+  }
+}`
+
+const productByIDQuery = `query ProductByID($id: ID!) {
+  product(id: $id) { id title status }
+}`
+
+const activateProductMutation = `mutation ActivateProduct($product: ProductUpdateInput!) {
+  productUpdate(product: $product) {
+    product { id status }
+    userErrors { field message }
+  }
+}`
+
+const publishMutation = `mutation Publish($id: ID!, $input: [PublicationInput!]!) {
+  publishablePublish(id: $id, input: $input) {
+    userErrors { field message }
+  }
+}`
+
+const definitionQuery = `query Definition($type: String!) {
+  metaobjectDefinitionByType(type: $type) {
+    name
+    fieldDefinitions { key name required description type { name } validations { name value } }
+  }
+}`
+
+const metaobjectsQuery = `query Metaobjects($type: String!, $first: Int!) {
+  metaobjects(type: $type, first: $first) {
+    nodes { id handle displayName capabilities { publishable { status } } fields { key value } }
+  }
+}`
+
+const metaobjectByIDQuery = `query MetaobjectByID($id: ID!) {
+  metaobject(id: $id) { id handle type displayName capabilities { publishable { status } } }
+}`
+
+const createMetaobjectMutation = `mutation CreateMetaobject($metaobject: MetaobjectCreateInput!) {
+  metaobjectCreate(metaobject: $metaobject) {
+    metaobject { id handle displayName }
+    userErrors { code field message }
+  }
+}`
+
+const publishMetaobjectMutation = `mutation UpdateMetaobject($id: ID!, $metaobject: MetaobjectUpdateInput!) {
+  metaobjectUpdate(id: $id, metaobject: $metaobject) {
+    metaobject { id handle }
+    userErrors { code field message }
+  }
+}`

@@ -86,7 +86,7 @@ Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on whe
 | OpenRouter keys | `kit/groups/openrouter` | `OPENROUTER_MANAGEMENT_KEY` | `openrouter_create_key`, `openrouter_update_key` (the limit is at most `maxKeyLimitUsd`) |
 | Infisical | `kit/groups/infisical` | the agent's secret store (`run.Config.Infisical`) | `infisical_create_random_secret` (in the policy's writable paths only) |
 | MXroute | `kit/groups/mxroute` | `MXROUTE_SERVER`, `MXROUTE_USERNAME`, `MXROUTE_API_KEY` | `mxroute_add_domain`, `mxroute_create_mailbox`, `mxroute_reset_mailbox_password`, `mxroute_create_forwarder` |
-| Shopify | `kit/groups/shopify` | `SHOPIFY_STORE`, and `SHOPIFY_CLIENT_ID` with `SHOPIFY_CLIENT_SECRET` (a Dev Dashboard app) or `SHOPIFY_ADMIN_TOKEN` | None. It reads the shop, products, locations, stock and orders. |
+| Shopify | `kit/groups/shopify` | `SHOPIFY_STORE`, and `SHOPIFY_CLIENT_ID` with `SHOPIFY_CLIENT_SECRET` (a Dev Dashboard app) or `SHOPIFY_ADMIN_TOKEN` | `shopify_set_stock`, `shopify_add_stock` (the approval binds to the stock it read), `shopify_create_product` and `shopify_create_metaobject` (always a draft), `shopify_publish_product`, `shopify_publish_metaobject` |
 
 The Shopify group calls only the stores in `shopify.stores` in `policy.json`, for example `{"shopify": {"stores": ["example-dev.myshopify.com"]}}`. It refuses each other store before a call. With no list, it calls no store.
 

@@ -220,19 +220,18 @@ func TestIsOnWithTheStoreAndATokenOrTheAppKeys(t *testing.T) {
 	}
 }
 
-func TestHasOnlyReadTools(t *testing.T) {
+func TestEachWriteNeedsApprovalAndNoReadDoes(t *testing.T) {
 	cat, err := Group.Catalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	writes := []string{SetStockTool, AddStockTool, CreateProductTool, PublishProductTool, CreateMetaobjectTool, PublishMetaobjectTool}
 	for _, m := range cat {
-		if m.Approval {
-			t.Errorf("%s needs approval, but the group reads only", m.Name)
+		if want := slices.Contains(writes, m.Name); m.Approval != want {
+			t.Errorf("%s: approval %v, want %v", m.Name, m.Approval, want)
 		}
-		names = append(names, m.Name)
 	}
-	if want := []string{"shopify_get_shop", "shopify_list_products", "shopify_list_locations", "shopify_get_inventory", "shopify_list_orders"}; !reflect.DeepEqual(names, want) {
-		t.Fatal(names)
+	if len(cat) != 14 {
+		t.Fatalf("%d tools", len(cat))
 	}
 }
