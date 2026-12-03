@@ -2,6 +2,8 @@ package shopify
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -234,4 +236,26 @@ func TestEachWriteNeedsApprovalAndNoReadDoes(t *testing.T) {
 	if len(cat) != 14 {
 		t.Fatalf("%d tools", len(cat))
 	}
+}
+
+func TestNamesTheMissingScopeOnAccessDenied(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"errors":[{"message":"Access denied for metaobjectDefinitionByType field.","extensions":{"code":"ACCESS_DENIED"}}]}`))
+	}))
+	defer srv.Close()
+	f := fakes.NewShopify(t)
+	c := &Client{Store: dev, Token: "x", HTTP: f.HTTPClient()}
+	c.HTTP = &http.Client{Transport: rewriteTo(srv.URL)}
+	_, err := NewAPI(c, []string{dev}).Definition(t.Context(), "beer")
+	if err == nil || !strings.Contains(err.Error(), "does not have the scope read_metaobject_definitions") || !strings.Contains(err.Error(), "Do not say that the data is not there") {
+		t.Fatal(err)
+	}
+}
+
+type rewriteTo string
+
+func (u rewriteTo) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(string(u), "http://")
+	return http.DefaultTransport.RoundTrip(r)
 }

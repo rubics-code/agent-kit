@@ -536,7 +536,8 @@ func (a *API) Definition(ctx context.Context, typ string) (Definition, error) {
 		return Definition{}, err
 	}
 	if out.D == nil {
-		return Definition{}, userErr("the store has no metaobject type %q", typ)
+		return Definition{}, userErr("Shopify gave no metaobject type %q. Either the store does not have it, or the app does not have the scope "+
+			"read_metaobject_definitions. Tell the person both causes; do not say that the type is not there", typ)
 	}
 	d := Definition{Type: typ, Name: out.D.Name}
 	for _, f := range out.D.Fields {

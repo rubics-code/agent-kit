@@ -176,13 +176,21 @@ func (c *Client) Query(ctx context.Context, operation, query string, vars map[st
 	}
 	if len(env.Errors) > 0 {
 		msgs := make([]string, len(env.Errors))
+		denied := false
 		for i, e := range env.Errors {
 			msgs[i] = e.Message
 			if e.Extensions.Code != "" {
 				msgs[i] += " (" + e.Extensions.Code + ")"
 			}
+			if e.Extensions.Code == "ACCESS_DENIED" || strings.Contains(strings.ToLower(e.Message), "access denied") {
+				denied = true
+			}
 		}
-		return &Error{Status: res.StatusCode, Message: strings.Join(msgs, "; ")}
+		msg := strings.Join(msgs, "; ")
+		if denied {
+			msg += ". " + ScopeHint(operation)
+		}
+		return &Error{Status: res.StatusCode, Message: msg}
 	}
 	if out != nil {
 		if err := json.Unmarshal(env.Data, out); err != nil {
@@ -190,4 +198,27 @@ func (c *Client) Query(ctx context.Context, operation, query string, vars map[st
 		}
 	}
 	return nil
+}
+
+// scopes are the Shopify scopes that each operation needs.
+var scopes = map[string]string{
+	"Products": "read_products", "FindVariants": "read_products", "VariantByID": "read_products", "ProductByID": "read_products",
+	"Locations": "read_locations", "Inventory": "read_inventory", "VariantStock": "read_inventory",
+	"Orders":       "read_orders (and read_all_orders for orders older than 60 days)",
+	"Publications": "read_publications", "Publish": "write_publications",
+	"Definition": "read_metaobject_definitions", "Metaobjects": "read_metaobjects", "MetaobjectByID": "read_metaobjects",
+	"CreateMetaobject": "write_metaobjects", "UpdateMetaobject": "write_metaobjects",
+	"SetStock": "write_inventory", "AdjustStock": "write_inventory",
+	"CreateProduct": "write_products", "ActivateProduct": "write_products",
+}
+
+// ScopeHint tells the model what an "access denied" means, so it does not
+// say that the data is not there.
+func ScopeHint(operation string) string {
+	sc := scopes[operation]
+	if sc == "" {
+		sc = "a scope that this call needs"
+	}
+	return "The Shopify app does not have the scope " + sc + ". Tell the person that the app needs this scope in the Dev Dashboard. " +
+		"Do not say that the data is not there"
 }
