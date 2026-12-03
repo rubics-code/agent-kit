@@ -28,6 +28,9 @@ type Policy struct {
 	// Access is who may do what. Nil means single-operator mode: every
 	// caller who passes auth holds every scope.
 	Access *identity.Access
+	// ShopifyStores are the stores (their myshopify.com domains, in lower
+	// case) that the Shopify tools may call. Each other store is refused.
+	ShopifyStores []string
 }
 
 // Rejected is the copy for a write that the operator did not approve.

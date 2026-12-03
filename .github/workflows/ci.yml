@@ -53,7 +53,7 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
       - name: Store tests on Postgres
-        run: go test ./kit/run/ ./kit/taskstore/ ./kit/dashboard/
+        run: go test ./kit/run/ ./kit/taskstore/ ./kit/dashboard/ ./kit/users/
         env:
           KIT_TEST_POSTGRES: postgres://postgres:kittest@127.0.0.1:5432/kit?sslmode=disable
       - uses: actions/setup-node@v7

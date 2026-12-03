@@ -43,7 +43,7 @@ func teamConfig(t *testing.T, n *notebook, db string, writerRoles ...string) Con
 	return cfg
 }
 
-func a2aAs(t *testing.T, a *Agent, token, parts string) map[string]any {
+func a2aWithToken(t *testing.T, a *Agent, token, parts string) map[string]any {
 	t.Helper()
 	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m-%d","contextId":"c1","role":"ROLE_USER","parts":%s}}}`, time.Now().UnixNano(), parts)
 	w := do(a.Handler, "POST", "/a2a", strings.NewReader(body), map[string]string{
@@ -112,7 +112,7 @@ const writeMsg = "Write a note called Plants with the text: water on Friday."
 func TestAUserWithoutTheScopeCannotWrite(t *testing.T) {
 	n := &notebook{}
 	a, _ := build(t, teamConfig(t, n, filepath.Join(t.TempDir(), "a.db")), credentials.Environ{})
-	out := a2aAs(t, a, readerToken, textPart(writeMsg))
+	out := a2aWithToken(t, a, readerToken, textPart(writeMsg))
 	b, _ := json.Marshal(out)
 	if !strings.Contains(string(b), "Not allowed") || !strings.Contains(string(b), "agent:write") || len(n.writes) != 0 {
 		t.Fatalf("writes %v\n%s", n.writes, b)
@@ -129,11 +129,11 @@ func TestAUserWithoutTheScopeCannotWrite(t *testing.T) {
 func TestAUserWithTheScopeWritesAfterTheyApprove(t *testing.T) {
 	n := &notebook{}
 	a, _ := build(t, teamConfig(t, n, filepath.Join(t.TempDir(), "a.db")), credentials.Environ{})
-	id, payload, ok := confirmation(a2aAs(t, a, writerToken, textPart(writeMsg)))
+	id, payload, ok := confirmation(a2aWithToken(t, a, writerToken, textPart(writeMsg)))
 	if !ok || len(n.writes) != 0 {
 		t.Fatal("the write must wait for an approval")
 	}
-	a2aAs(t, a, writerToken, approvePart(t, id, payload))
+	a2aWithToken(t, a, writerToken, approvePart(t, id, payload))
 	if len(n.writes) != 1 {
 		t.Fatalf("writes %v", n.writes)
 	}
@@ -147,14 +147,14 @@ func TestAnApproverWhoLostTheScopeCannotApprove(t *testing.T) {
 	n := &notebook{}
 	db := filepath.Join(t.TempDir(), "a.db")
 	a, _ := build(t, teamConfig(t, n, db), credentials.Environ{})
-	id, payload, ok := confirmation(a2aAs(t, a, writerToken, textPart(writeMsg)))
+	id, payload, ok := confirmation(a2aWithToken(t, a, writerToken, textPart(writeMsg)))
 	if !ok {
 		t.Fatal("no approval")
 	}
 	_ = a.Close()
 	// A person removes the write role before the approval comes back.
 	b, _ := build(t, teamConfig(t, n, db, "reader"), credentials.Environ{})
-	out := a2aAs(t, b, writerToken, approvePart(t, id, payload))
+	out := a2aWithToken(t, b, writerToken, approvePart(t, id, payload))
 	raw, _ := json.Marshal(out)
 	if len(n.writes) != 0 || !strings.Contains(string(raw), "the person who answered the approval does not hold") {
 		t.Fatalf("writes %v\n%s", n.writes, raw)
@@ -189,5 +189,56 @@ func TestTheLocalOperatorHoldsEveryScope(t *testing.T) {
 	var p identity.Principal
 	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || !p.Local || !p.Allows("anything:write") {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// a2aAccess sends A2A parts as a Cloudflare Access user.
+func a2aAccess(t *testing.T, a *Agent, hdr map[string]string, parts string) map[string]any {
+	t.Helper()
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m-%d","contextId":"c1","role":"ROLE_USER","parts":%s}}}`, time.Now().UnixNano(), parts)
+	h := map[string]string{"Content-Type": "application/json", "A2A-Version": "1.0"}
+	for k, v := range hdr {
+		h[k] = v
+	}
+	w := do(a.Handler, "POST", "/a2a", strings.NewReader(body), h)
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestAnAccessUserHasAPrincipalWithTheScopesOfTheirRole(t *testing.T) {
+	a, ft := teamAgent(t, &notebook{})
+	w := do(a.Handler, "GET", "/kit/whoami", nil, as(t, ft, "owner@example.com"))
+	var p identity.Principal
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.ID != "owner@example.com" || p.Source != "cloudflare-access" ||
+		p.Kind != identity.Person || !p.Allows("agent:write") || p.Local {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestAnAccessUserWhoseRoleChangedCannotFinishAnApproval(t *testing.T) {
+	n := &notebook{}
+	a, ft := teamAgent(t, n)
+	owner := as(t, ft, "owner@example.com")
+	id, payload, ok := confirmation(a2aAccess(t, a, owner, textPart(writeMsg)))
+	if !ok || len(n.writes) != 0 {
+		t.Fatal("the owner's write must wait for an approval")
+	}
+	// An admin makes the owner a brewer before the approval comes back.
+	if _, err := a.access.users.Put(t.Context(), "owner@example.com", "brewer"); err != nil {
+		t.Fatal(err)
+	}
+	a2aAccess(t, a, as(t, ft, "owner@example.com"), approvePart(t, id, payload))
+	if len(n.writes) != 0 {
+		t.Fatalf("writes %v", n.writes)
+	}
+	got := auditOf(t, a)
+	if len(got) < 2 || got[0].Outcome != audit.Denied || !strings.Contains(got[0].Detail, "answered the approval") || got[0].UserID != "owner@example.com" {
+		t.Fatalf("%+v", got)
 	}
 }

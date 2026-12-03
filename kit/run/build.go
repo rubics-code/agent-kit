@@ -34,7 +34,6 @@ import (
 	"google.golang.org/adk/v2/tool/toolsearch"
 
 	"github.com/rubics-code/agent-kit/kit/a2ui"
-	"github.com/rubics-code/agent-kit/kit/access"
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/audit"
 	"github.com/rubics-code/agent-kit/kit/briefing"
@@ -45,10 +44,12 @@ import (
 	"github.com/rubics-code/agent-kit/kit/infisical"
 	"github.com/rubics-code/agent-kit/kit/policy"
 	"github.com/rubics-code/agent-kit/kit/providers"
+	"github.com/rubics-code/agent-kit/kit/scopes"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 	"github.com/rubics-code/agent-kit/kit/taskstore"
 	"github.com/rubics-code/agent-kit/kit/tokens"
 	"github.com/rubics-code/agent-kit/kit/transcribe"
+	"github.com/rubics-code/agent-kit/kit/users"
 	"github.com/rubics-code/agent-kit/web"
 )
 
@@ -69,6 +70,8 @@ type Agent struct {
 	appName string
 	cfg     Config
 	db      *gorm.DB
+	access  *teamAccess
+	stderr  io.Writer
 }
 
 // Close releases the database.
@@ -222,7 +225,7 @@ func Build(ctx context.Context, cfg Config, e credentials.Environ, stderr io.Wri
 	if err != nil {
 		return nil, err
 	}
-	a := &Agent{Name: cfg.Name, Model: cfg.Model, Mode: creds.Mode, Headless: headless, cfg: cfg, db: db}
+	a := &Agent{Name: cfg.Name, Model: cfg.Model, Mode: creds.Mode, Headless: headless, cfg: cfg, db: db, stderr: stderr}
 	if err := a.build(ctx, creds, vaultHosts, store, sink, *pol, system, memory, client); err != nil {
 		_ = a.Close()
 		return nil, err
@@ -252,9 +255,9 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	}
 	a.Statuses = asm.Statuses
 	tools := append([]tool.Tool{}, asm.Tools...)
-	var scoped []access.Tool
+	var scoped []scopes.Tool
 	for _, t := range asm.Tools {
-		scoped = append(scoped, access.Tool{Tool: t, Group: asm.ToolGroups[t.Name()]})
+		scoped = append(scoped, scopes.Tool{Tool: t, Group: asm.ToolGroups[t.Name()]})
 	}
 	if cfg.Tools != nil {
 		own, err := cfg.Tools(a.Kit)
@@ -263,7 +266,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		}
 		tools = append(tools, own...)
 		for _, t := range own {
-			scoped = append(scoped, access.Tool{Tool: t})
+			scoped = append(scoped, scopes.Tool{Tool: t})
 		}
 	}
 	dash, err := dashboard.New(a.db, cfg.Name)
@@ -275,14 +278,45 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		return err
 	}
 	tools = append(tools, cardTool)
-	scoped = append(scoped, access.Tool{Tool: cardTool, Group: "dashboard"})
-	overrides := map[string][]string{cardTool.Name(): {"dashboard:write"}}
-	maps.Copy(overrides, cfg.ToolScopes)
-	rules, err := access.Index(scoped, []string{toolsearch.ToolName}, overrides)
+	acc, err := accessFrom(cfg, a.env())
 	if err != nil {
 		return err
 	}
-	guard := &access.Guard{Agent: cfg.Name, Rules: rules, Audit: log}
+	if acc != nil && pol.Access != nil {
+		return errors.New("set run.Config.Access or the access part of the policy, not both")
+	}
+	if acc != nil {
+		if a.access, err = a.newAccess(ctx, acc, pol, client); err != nil {
+			return err
+		}
+		userTools, err := users.Tools(a.access.users, pol)
+		if err != nil {
+			return err
+		}
+		tools = append(tools, userTools...)
+		for _, t := range userTools {
+			scoped = append(scoped, scopes.Tool{Tool: t})
+		}
+		for _, st := range a.Statuses {
+			for _, m := range st.Catalog {
+				a.access.groupOf[m.Name] = st.ID
+			}
+		}
+	}
+	scoped = append(scoped, scopes.Tool{Tool: cardTool, Group: "dashboard"})
+	overrides := map[string][]string{cardTool.Name(): {"dashboard:write"}}
+	maps.Copy(overrides, cfg.ToolScopes)
+	rules, err := scopes.Index(scoped, []string{toolsearch.ToolName}, overrides)
+	if err != nil {
+		return err
+	}
+	guard := &scopes.Guard{Agent: cfg.Name, Rules: rules, Audit: log}
+	if a.access != nil {
+		a.access.indexScopes(rules)
+		if a.access.on {
+			guard.Allow = a.access.allow
+		}
+	}
 	accessPlugin, err := guard.Plugin()
 	if err != nil {
 		return err
@@ -321,6 +355,15 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	toolsets, err := tokens.OnDemand(tools, core, cfg.ToolSearch)
 	if err != nil {
 		return err
+	}
+	// The model sees only the tools of the caller's role. The scope guard
+	// also refuses a call to any other tool.
+	if a.access != nil && a.access.on {
+		byRole, err := a.access.roleToolsets(tools, core, cfg.ToolSearch)
+		if err != nil {
+			return err
+		}
+		toolsets = []tool.Toolset{byRole}
 	}
 	memText := func() string {
 		var b strings.Builder
@@ -376,7 +419,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux := http.NewServeMux()
 	rest, err := adkrest.NewServer(adkrest.ServerConfig{
 		SessionService: sessions, AgentLoader: agent.NewSingleLoader(ag), PluginConfig: plugins, Compaction: comp,
-		BindHost: cfg.Addr, AllowedOrigins: cfg.Origins, Authorizer: identity.Authorizer{},
+		BindHost: cfg.Addr, AllowedOrigins: cfg.Origins, Authenticator: outerCaller, Authorizer: identity.Authorizer{},
 	})
 	if err != nil {
 		return err
@@ -419,7 +462,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		console = os.DirFS(dir)
 	}
 	mux.Handle("/", web.Handler(console))
-	h, err := protect(ctx, mux, cfg, a.env(), pol, client)
+	h, err := protect(ctx, mux, cfg, a.env(), pol, client, a.access)
 	if err != nil {
 		return err
 	}

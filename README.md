@@ -87,12 +87,15 @@ Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on whe
 | OpenRouter keys | `kit/groups/openrouter` | `OPENROUTER_MANAGEMENT_KEY` | `openrouter_create_key`, `openrouter_update_key` (the limit is at most `maxKeyLimitUsd`) |
 | Infisical | `kit/groups/infisical` | the agent's secret store (`run.Config.Infisical`) | `infisical_create_random_secret` (in the policy's writable paths only) |
 | MXroute | `kit/groups/mxroute` | `MXROUTE_SERVER`, `MXROUTE_USERNAME`, `MXROUTE_API_KEY` | `mxroute_add_domain`, `mxroute_create_mailbox`, `mxroute_reset_mailbox_password`, `mxroute_create_forwarder` |
+| Shopify | `kit/groups/shopify` | `SHOPIFY_STORE`, and `SHOPIFY_CLIENT_ID` with `SHOPIFY_CLIENT_SECRET` (a Dev Dashboard app) or `SHOPIFY_ADMIN_TOKEN` | None. It reads the shop, products, locations, stock and orders. |
+
+The Shopify group calls only the stores in `shopify.stores` in `policy.json`, for example `{"shopify": {"stores": ["example-dev.myshopify.com"]}}`. It refuses each other store before a call. With no list, it calls no store.
 
 A tool that makes a password or a key gives it to the secret sink, or to the secret store with `storeAt`. The model never sees the value.
 
 ## Evals and the console in another module
 
-- `kit/fakes` has a fake of each service (Cloudflare, OpenRouter keys, MXroute, Infisical) as an `httptest` server. An agent's evals run the real model against these fakes, so an eval never changes a real account.
+- `kit/fakes` has a fake of each service (Cloudflare, OpenRouter keys, MXroute, Infisical, Shopify) as an `httptest` server. An agent's evals run the real model against these fakes, so an eval never changes a real account.
 - `run.Config.HTTPClient`, `Store` and `Secrets` replace the outside client, the secret store and the secret sink, for an eval. `tokens.Transport.Observe` gets the provider's usage of each model call.
 - An agent in another module gets the Kit with no console build. Build the console from the same commit (`npm ci && npm run build` in `web/`), and give the folder in `run.Config.ConsoleDir` or `<PREFIX>_CONSOLE_DIR`.
 
@@ -104,6 +107,7 @@ Each request has a principal: the caller's id, roles and scopes (`kit/identity`)
 
 **On any other address**, the agent does not start without a way to sign in. The choices are:
 
+- **Cloudflare Access, with users and roles** (`run.Config.Access`): for a small team. The agent keeps its users in its database, and an admin changes them with agent tools. See "Cloudflare Access, users and roles".
 - **OIDC tokens**: the issuers in the policy's `access.issuers`. The Kit checks the signature against the issuer's keys, and the issuer, the audience and the expiry. Use it for Cloudflare Access, Firebase Auth or Google. The id of the principal starts with the issuer's name, for example `staff:sam@example.com`, so two issuers cannot give the same id.
 - **Program tokens**: the policy's `access.tokens`. The policy holds only the SHA-256 of each token (`identity.HashToken`). The id is `token:<name>`.
 - **The operator token**: `<PREFIX>_TOKEN` (32 characters or more). The id is `operator`.
@@ -128,6 +132,8 @@ Put an `access` part in `policy.json`:
 }
 ```
 
+Do not use this `access` part together with `run.Config.Access`. The agent does not start with both.
+
 A scope pattern can end in `:*`, and `*` allows every scope. An unknown field, role or scope is an error at start, so a typo cannot give a permission. Without an `access` part, the agent is in single-operator mode: every caller who passes auth holds every scope. That is enough for one operator, and not for a team.
 
 The default scopes of a tool:
@@ -149,6 +155,37 @@ A write tool can name its own scopes (`approval.Spec.Scopes`), and `run.Config.T
 - **The audit log.** Each tool call goes to the `kit_audit` table and to slog (and so to OTLP): the time, the user, the tool, the hash of the arguments, the outcome (`denied`, `approval_requested`, `rejected`, `done`, `failed`) and the approver. The log is only added to, and an agent cannot turn it off.
 
 `GET /kit/whoami` gives the caller's id, roles and scopes. `/healthz` listens on its own address and needs no auth.
+
+### Cloudflare Access, users and roles
+
+Cloudflare Access proves who a person is. The agent decides what that person may do:
+
+```go
+Access: &run.Access{
+	TeamDomain: "example.cloudflareaccess.com", // <PREFIX>_ACCESS_TEAM
+	Audience:   "<the application's AUD tag>",  // <PREFIX>_ACCESS_AUD
+	Admin:      "you@example.com",              // <PREFIX>_ADMIN_EMAIL: the first admin
+	Rules: users.Rules{
+		Roles: []string{"admin", "owner", "brewer"}, // the first role is the admin
+		Tools: map[string][]string{
+			"count_stock":   {"brewer", "owner"},
+			"group:shopify": {"owner"}, // every tool of a group
+		},
+	},
+},
+```
+
+- The agent verifies the `Cf-Access-Jwt-Assertion` JWT itself: the signature (the team's keys, cached for an hour), the issuer, the audience (AUD tag) and the time. It never trusts the plain email header, so a request that reaches the agent by another path fails with 401.
+- The agent keeps its own users in its database (`kit_users`): an email and one role. A person whom Access lets in, but who is not a user, gets 403 and a short message. An Access service token signs in with its common name.
+- At start, when the agent has no admin, the Kit adds `Admin` as the first admin. The agent does not start without an admin.
+- The admin role may use every tool. Another role may use a tool only when `Rules.Tools` names it for that tool or its group. `put_dashboard_card` and `search_tools` are for every role. A tool that no rule names is for the admin only.
+- Each role gets its own tool list, so the model never sees a tool of another role. A call to such a tool is refused too.
+- The admin has three user tools: `kit_list_users`, and `kit_put_user` and `kit_remove_user` behind the approval gate. The agent keeps at least one admin. Add a person to the Access policy too.
+- Each user has their own sessions and A2A tasks. The ADK REST API refuses the sessions of another user (`authz.NewStrict`).
+- The scope check, the approval check and the audit log above apply too. A signed-in user holds the scopes of the tools that their role may use. The Kit checks the role again for each call, also for the call that runs after an approval. So a user whose role changed cannot finish an older approval.
+- `/kit/info` gives the caller's email, role and tools. `/kit/whoami` gives the principal, with the role and the scopes.
+
+On a loopback address, Access is off: the caller is the local operator, with every tool, as before.
 
 ## Run the console on a laptop
 
@@ -198,7 +235,7 @@ Use **Connect an agent** in the sidebar, and enter the agent's address. The agen
 | --- | --- |
 | `go test ./...` | The Kit packages, the dev agent and the embed handler. |
 | `npm test` in `web/` | vitest for the client logic and the Kit catalog. |
-| `npm run e2e` in `web/` | Playwright against the dev agent with the fake model, through Vite. |
+| `npm run e2e` in `web/` | Playwright against the dev agent with the fake model, through Vite: a desktop run, and a phone run (`e2e/phone.spec.ts`, Pixel 7 with touch). |
 | `npm run e2e:embed` in `web/` | Playwright against one binary with the embedded console. Run `npm run build` first. |
 
 No test calls a model provider. Notes on the bundle size and the open `npm audit` findings are in `web/README.md`.

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
+	"google.golang.org/adk/v2/server/authn"
 
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/group"
@@ -27,12 +28,13 @@ import (
 //     page cannot reach the agent by DNS rebinding.
 //   - A form post is refused, because a browser sends one across sites with
 //     no preflight.
-//   - On an address that is not loopback, every request needs auth (see
-//     authenticator). With no way to sign in, the agent does not start.
+//   - On an address that is not loopback, every request needs auth: the
+//     Cloudflare Access token when Config.Access is set, else the checks of
+//     authenticator. With no way to sign in, the agent does not start.
 //
 // Each request then carries an identity.Principal. On a loopback address it
 // is the local operator, who holds every scope.
-func protect(ctx context.Context, next http.Handler, cfg Config, e credentials.Environ, pol policy.Policy, client *http.Client) (http.Handler, error) {
+func protect(ctx context.Context, next http.Handler, cfg Config, e credentials.Environ, pol policy.Policy, client *http.Client, acc *teamAccess) (http.Handler, error) {
 	loop := isLoopback(cfg.Addr)
 	allowed := map[string]bool{}
 	allowedHosts := map[string]bool{}
@@ -73,6 +75,9 @@ func protect(ctx context.Context, next http.Handler, cfg Config, e credentials.E
 	})
 	if loop {
 		return identity.Middleware(nil, nil, identity.LocalOperator(pol.Operator))(h), nil
+	}
+	if acc != nil && acc.on {
+		return acc.middleware(h), nil
 	}
 	a, err := authenticator(ctx, cfg, e, pol, client)
 	if err != nil {
@@ -177,14 +182,30 @@ func isForm(r *http.Request) bool {
 
 // info answers GET /kit/info: the agent's name, model, key mode, groups and
 // tools. It holds no key.
-func (a *Agent) info(w http.ResponseWriter, _ *http.Request) {
+func (a *Agent) info(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	groups := a.Statuses
 	if groups == nil {
 		groups = []group.Status{}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	out := map[string]any{
 		"name": a.Name, "model": a.Model, "keys": a.Mode, "headless": a.Headless, "groups": groups, "tools": a.Tools,
-	})
+	}
+	if a.access != nil && a.access.on {
+		c, _ := authn.CallerFromContext(r.Context())
+		role := ""
+		if c != nil {
+			role = a.access.role(r.Context(), c.UserID)
+			out["user"] = c.UserID
+		}
+		mine := []string{}
+		for _, t := range a.Tools {
+			if a.access.allows(role, t) {
+				mine = append(mine, t)
+			}
+		}
+		out["tools"], out["role"] = mine, role
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }

@@ -7,6 +7,7 @@ import { A2uiBlock } from "./A2uiBlock";
 import { Approval } from "./Approval";
 import { IconMenu, IconMic } from "./icons";
 import { Recorder, transcribe } from "../lib/voice";
+import { Markdown } from "../lib/markdown";
 
 export type ThreadActions = {
   send: (text: string, voice?: boolean) => void;
@@ -55,7 +56,7 @@ export function ThreadView({ agent, thread, busy, onMenu, actions }: {
           {thread?.streaming && (
             <div className="msg">
               <span className="avatar sm" style={{ background: color }}>{initial(agent.name)}</span>
-              <div className="msg-body"><p className="msg-text">{thread.streaming}</p></div>
+              <div className="msg-body msg-text"><Markdown text={thread.streaming} /></div>
             </div>
           )}
           {busy && !thread?.streaming && (
@@ -120,7 +121,7 @@ function AgentMsg({ agent, color, items, busy, actions }: { agent: Agent; color:
         {items.map((it) => {
           switch (it.kind) {
             case "agent":
-              return <p key={it.id} className="msg-text">{it.text}</p>;
+              return <div key={it.id} className="msg-text"><Markdown text={it.text} /></div>;
             case "error":
               return <p key={it.id} className="error-line" role="alert">{it.text}</p>;
             case "surface":
@@ -171,6 +172,7 @@ function ToolCard({ item, onAdd }: { item: Extract<Item, { kind: "surface" }>; o
 function Composer({ agent, busy, onSend }: { agent: Agent; busy: boolean; onSend: (t: string, voice?: boolean) => void }) {
   const [text, setText] = useState("");
   const voice = useHoldToTalk(agent, (said) => onSend(said, true));
+  const touch = useCoarsePointer();
   const submit = () => {
     const t = text.trim();
     if (!t || busy) return;
@@ -202,7 +204,9 @@ function Composer({ agent, busy, onSend }: { agent: Agent; busy: boolean; onSend
               type="button"
               className="talk-btn"
               onPointerUp={() => void voice.stop()}
+              onPointerCancel={() => void voice.stop(true)}
               onPointerLeave={(e) => e.buttons && void voice.stop()}
+              onContextMenu={(e) => e.preventDefault()}
               onKeyUp={holdKeys.onKeyUp}
               onKeyDown={holdKeys.onKeyDown}
               autoFocus
@@ -224,7 +228,7 @@ function Composer({ agent, busy, onSend }: { agent: Agent; busy: boolean; onSend
                 }
               }}
               onKeyUp={(e) => e.key === " " && !text && void voice.stop()}
-              placeholder={voice.state === "working" ? "Turning your words into text…" : `Type to ${agent.name}, or hold Space to talk`}
+              placeholder={voice.state === "working" ? "Turning your words into text…" : touch ? `Message ${agent.name}` : `Type to ${agent.name}, or hold Space to talk`}
               autoComplete="off"
               disabled={voice.state === "working"}
             />
@@ -238,6 +242,8 @@ function Composer({ agent, busy, onSend }: { agent: Agent; busy: boolean; onSend
                 disabled={voice.state === "working"}
                 onPointerDown={(e) => { e.preventDefault(); void voice.start(); }}
                 onPointerUp={() => void voice.stop()}
+                onPointerCancel={() => void voice.stop(true)}
+                onContextMenu={(e) => e.preventDefault()}
                 onKeyDown={holdKeys.onKeyDown}
                 onKeyUp={holdKeys.onKeyUp}
               >
@@ -262,7 +268,7 @@ function Composer({ agent, busy, onSend }: { agent: Agent; busy: boolean; onSend
 // useHoldToTalk records while a person holds, then sends the audio to the
 // agent for text.
 function useHoldToTalk(agent: Agent, onText: (t: string) => void) {
-  const rec = useRef<{ r: Recorder; ready: Promise<boolean> } | undefined>(undefined);
+  const rec = useRef<{ r: Recorder; ready: Promise<boolean>; isReady: boolean } | undefined>(undefined);
   const started = useRef(0);
   const [state, setState] = useState<"idle" | "recording" | "working">("idle");
   const [error, setError] = useState<string>();
@@ -279,11 +285,13 @@ function useHoldToTalk(agent: Agent, onText: (t: string) => void) {
     setError(undefined);
     const r = new Recorder();
     started.current = Date.now();
-    const ready = r.start().then(
-      () => true,
+    const cur = { r, ready: Promise.resolve(false), isReady: false };
+    cur.ready = r.start().then(
+      () => (cur.isReady = true),
       () => false,
     );
-    rec.current = { r, ready };
+    rec.current = cur;
+    const ready = cur.ready;
     if (await ready) {
       if (rec.current?.r === r) {
         setNow(Date.now());
@@ -300,8 +308,15 @@ function useHoldToTalk(agent: Agent, onText: (t: string) => void) {
       const cur = rec.current;
       if (!cur) return;
       rec.current = undefined;
+      const early = !cur.isReady;
       const short = Date.now() - started.current < 400;
       if (!(await cur.ready)) return;
+      if (early && !cancel) {
+        await cur.r.stop(true);
+        setState("idle");
+        setError("The microphone is ready now. Hold the button while you talk.");
+        return;
+      }
       const blob = await cur.r.stop(cancel || short);
       if (!blob) {
         setState("idle");
@@ -324,4 +339,18 @@ function useHoldToTalk(agent: Agent, onText: (t: string) => void) {
 
   const secs = Math.max(0, Math.floor((now - started.current) / 1000));
   return { state, error, start, stop, clock: `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` };
+}
+
+// useCoarsePointer is true on a touch screen, where there is no Space key to hold.
+function useCoarsePointer(): boolean {
+  const query = "(pointer: coarse)";
+  const [coarse, setCoarse] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const m = matchMedia(query);
+    const on = () => setCoarse(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return coarse;
 }
