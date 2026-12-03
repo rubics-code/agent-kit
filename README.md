@@ -57,6 +57,16 @@ The tools are fixed at start. An agent never writes or changes its own tools at 
 
 On a laptop, the terminal chat starts only when stdin is a terminal. A new secret goes to that terminal, never to the model or a client.
 
+## Model providers
+
+OpenRouter sends one model id to many providers, and each provider has its own data policy. An agent that sees business data sets `run.Config.Providers` (package `kit/providers`):
+
+```go
+Providers: providers.Rules{DenyDataCollection: true, ZeroRetention: true},
+```
+
+The Kit adds the rules to the `provider` object of each model call and each speech-to-text call: `data_collection: "deny"`, `zdr: true`, and `only` when `Rules.Only` lists provider slugs. The rules win over the same keys in a request. When no provider of the model matches the rules, OpenRouter refuses the call, and the Kit does not try a provider outside the rules. Pick a model that has a provider which matches. The provider of each call is in the telemetry as `gen_ai.provider.name`.
+
 ## Tool groups in Go
 
 Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on when the agent holds its keys, or, in Agent Vault mode, when the session has a service for its host. Each group uses the Kit's HTTP client, so `HTTPS_PROXY` works. Each write tool is behind the approval gate, and code writes the approval text.
