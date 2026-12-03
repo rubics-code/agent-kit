@@ -27,7 +27,13 @@ type Data struct {
 			Env  string `json:"env"`
 		} `json:"envs"`
 	} `json:"infisical"`
+	Shopify struct {
+		// Stores are the myshopify.com domains that the Shopify tools may call.
+		Stores []string `json:"stores"`
+	} `json:"shopify"`
 }
+
+var shopifyStore = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}\.myshopify\.com$`)
 
 var segment = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
@@ -174,6 +180,14 @@ func FromData(d Data) (Policy, error) {
 		errs = append(errs, err)
 		envs = append(envs, envRule{p, e.Env})
 	}
+	stores := make([]string, 0, len(d.Shopify.Stores))
+	for _, st := range d.Shopify.Stores {
+		norm := strings.ToLower(strings.TrimSpace(st))
+		if !shopifyStore.MatchString(norm) {
+			errs = append(errs, fmt.Errorf("the Shopify store %q is not a myshopify.com domain, for example example.myshopify.com", st))
+		}
+		stores = append(stores, norm)
+	}
 	if err := errors.Join(errs...); err != nil {
 		return Policy{}, err
 	}
@@ -181,6 +195,7 @@ func FromData(d Data) (Policy, error) {
 		Agent:          d.Agent,
 		Operator:       d.Operator,
 		MaxKeyLimitUSD: d.MaxKeyLimitUSD,
+		ShopifyStores:  stores,
 		Infisical: Infisical{
 			Readable: rule("readable", d.Infisical.Readable, readable),
 			Writable: rule("writable", d.Infisical.Writable, writable),
