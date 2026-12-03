@@ -87,6 +87,9 @@ type Config struct {
 	DB string
 	// Origins are the browser origins that may call the agent from another origin.
 	Origins []string
+	// Access turns on sign-in with Cloudflare Access, users and roles, for
+	// an agent that a small team uses. See Access.
+	Access *Access
 
 	// ConsoleDir serves the console from a folder of built files, in place of
 	// the console in the binary. <PREFIX>_CONSOLE_DIR replaces it. An agent

@@ -25,10 +25,11 @@ import (
 //     page cannot reach the agent by DNS rebinding.
 //   - A form post is refused, because a browser sends one across sites with
 //     no preflight.
-//   - On an address that is not loopback, every request needs auth: a bearer
-//     token from <PREFIX>_TOKEN, or a header that a trusted proxy sets, named
-//     in <PREFIX>_TRUSTED_HEADER. With neither, the agent does not start.
-func protect(next http.Handler, cfg Config, e credentials.Environ) (http.Handler, error) {
+//   - On an address that is not loopback, every request needs auth: the
+//     Cloudflare Access token when Config.Access is set, else a bearer token
+//     from <PREFIX>_TOKEN, or a header that a trusted proxy sets, named in
+//     <PREFIX>_TRUSTED_HEADER. With none, the agent does not start.
+func protect(next http.Handler, cfg Config, e credentials.Environ, acc *teamAccess) (http.Handler, error) {
 	loop := isLoopback(cfg.Addr)
 	allowed := map[string]bool{}
 	allowedHosts := map[string]bool{}
@@ -69,6 +70,9 @@ func protect(next http.Handler, cfg Config, e credentials.Environ) (http.Handler
 	})
 	if loop {
 		return h, nil
+	}
+	if acc != nil && acc.on {
+		return acc.middleware(h), nil
 	}
 	a, err := authenticator(cfg, e)
 	if err != nil {
@@ -126,14 +130,30 @@ func isForm(r *http.Request) bool {
 
 // info answers GET /kit/info: the agent's name, model, key mode, groups and
 // tools. It holds no key.
-func (a *Agent) info(w http.ResponseWriter, _ *http.Request) {
+func (a *Agent) info(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	groups := a.Statuses
 	if groups == nil {
 		groups = []group.Status{}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	out := map[string]any{
 		"name": a.Name, "model": a.Model, "keys": a.Mode, "headless": a.Headless, "groups": groups, "tools": a.Tools,
-	})
+	}
+	if a.access != nil && a.access.on {
+		c, _ := authn.CallerFromContext(r.Context())
+		role := ""
+		if c != nil {
+			role = a.access.role(r.Context(), c.UserID)
+			out["user"] = c.UserID
+		}
+		mine := []string{}
+		for _, t := range a.Tools {
+			if a.access.allows(role, t) {
+				mine = append(mine, t)
+			}
+		}
+		out["tools"], out["role"] = mine, role
+	}
+	_ = json.NewEncoder(w).Encode(out)
 }

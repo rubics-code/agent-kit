@@ -44,6 +44,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/taskstore"
 	"github.com/rubics-code/agent-kit/kit/tokens"
 	"github.com/rubics-code/agent-kit/kit/transcribe"
+	"github.com/rubics-code/agent-kit/kit/users"
 	"github.com/rubics-code/agent-kit/web"
 )
 
@@ -64,6 +65,8 @@ type Agent struct {
 	appName string
 	cfg     Config
 	db      *gorm.DB
+	access  *teamAccess
+	stderr  io.Writer
 }
 
 // Close releases the database.
@@ -217,7 +220,7 @@ func Build(ctx context.Context, cfg Config, e credentials.Environ, stderr io.Wri
 	if err != nil {
 		return nil, err
 	}
-	a := &Agent{Name: cfg.Name, Model: cfg.Model, Mode: creds.Mode, Headless: headless, cfg: cfg, db: db}
+	a := &Agent{Name: cfg.Name, Model: cfg.Model, Mode: creds.Mode, Headless: headless, cfg: cfg, db: db, stderr: stderr}
 	if err := a.build(ctx, creds, vaultHosts, store, sink, *pol, system, memory, client); err != nil {
 		_ = a.Close()
 		return nil, err
@@ -259,6 +262,25 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		return err
 	}
 	tools = append(tools, cardTool)
+	acc, err := accessFrom(cfg, a.env())
+	if err != nil {
+		return err
+	}
+	if acc != nil {
+		if a.access, err = a.newAccess(ctx, acc, pol, client); err != nil {
+			return err
+		}
+		userTools, err := users.Tools(a.access.users, pol)
+		if err != nil {
+			return err
+		}
+		tools = append(tools, userTools...)
+		for _, st := range a.Statuses {
+			for _, m := range st.Catalog {
+				a.access.groupOf[m.Name] = st.ID
+			}
+		}
+	}
 	for _, t := range tools {
 		a.Tools = append(a.Tools, t.Name())
 	}
@@ -294,6 +316,15 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
+	var beforeTool []llmagent.BeforeToolCallback
+	if a.access != nil && a.access.on {
+		byRole, err := a.access.roleToolsets(tools, core, cfg.ToolSearch)
+		if err != nil {
+			return err
+		}
+		toolsets = []tool.Toolset{byRole}
+		beforeTool = append(beforeTool, a.access.guard)
+	}
 	memText := func() string {
 		var b strings.Builder
 		for _, f := range memory {
@@ -311,6 +342,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		Toolsets:             toolsets,
 		BeforeModelCallbacks: []llmagent.BeforeModelCallback{tokens.StablePrefix(tokens.DateAndMemory(cfg.Now, memText))},
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{approval.FalseClaimCheck()},
+		BeforeToolCallbacks:  beforeTool,
 	})
 	if err != nil {
 		return err
@@ -324,7 +356,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		return err
 	}
 	a.Sessions = sessions
-	tasks, err := taskstore.New(a.db, nil)
+	tasks, err := taskstore.New(a.db, taskUser)
 	if err != nil {
 		return err
 	}
@@ -348,7 +380,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux := http.NewServeMux()
 	rest, err := adkrest.NewServer(adkrest.ServerConfig{
 		SessionService: sessions, AgentLoader: agent.NewSingleLoader(ag), PluginConfig: plugins, Compaction: comp,
-		BindHost: cfg.Addr, AllowedOrigins: cfg.Origins,
+		BindHost: cfg.Addr, AllowedOrigins: cfg.Origins, Authenticator: outerCaller, Authorizer: a.authorizer(),
 	})
 	if err != nil {
 		return err
@@ -368,7 +400,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		AfterExecuteCallback: a2ui.ApprovalCards(a2ui.DefaultChoices...),
 	})
 	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(card))
-	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec, a2asrv.WithTaskStore(tasks))))
+	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(callerUser{}))))
 	mux.Handle("/kit/dashboard", dash.Handler())
 	mux.Handle("/kit/dashboard/", dash.Handler())
 	mux.Handle("/kit/transcribe", transcribe.Handler(stt))
@@ -390,7 +422,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		console = os.DirFS(dir)
 	}
 	mux.Handle("/", web.Handler(console))
-	h, err := protect(mux, cfg, a.env())
+	h, err := protect(mux, cfg, a.env(), a.access)
 	if err != nil {
 		return err
 	}
