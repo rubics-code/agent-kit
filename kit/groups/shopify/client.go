@@ -1,6 +1,7 @@
-// Package shopify is the Shopify tool group. It reads a store through the
-// Admin GraphQL API. It has no write tools. A call goes only to a store in the
-// policy's list of Shopify stores.
+// Package shopify is the Shopify tool group. It reads and changes a store
+// through the Admin GraphQL API. Each write is behind the approval gate, a new
+// product or metaobject starts as a draft, and a call goes only to a store in
+// the policy's list of Shopify stores.
 package shopify
 
 import (
