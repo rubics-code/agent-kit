@@ -85,3 +85,15 @@ func TestLoadsAPolicyFile(t *testing.T) {
 		t.Fatal("a missing file passed")
 	}
 }
+
+func TestReadsTheShopifyStores(t *testing.T) {
+	p, err := Parse([]byte(`{"agent":"A","operator":"B","shopify":{"stores":[" Example-Dev.myshopify.com "]}}`))
+	if err != nil || len(p.ShopifyStores) != 1 || p.ShopifyStores[0] != "example-dev.myshopify.com" {
+		t.Fatalf("%v %v", p.ShopifyStores, err)
+	}
+	for _, bad := range []string{"example.com", "https://example.myshopify.com", "example.myshopify.com.evil.com", ""} {
+		if _, err := Parse([]byte(`{"agent":"A","operator":"B","shopify":{"stores":["` + bad + `"]}}`)); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
+	}
+}

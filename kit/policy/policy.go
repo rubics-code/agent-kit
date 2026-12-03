@@ -21,6 +21,9 @@ type Policy struct {
 	Operator       string
 	MaxKeyLimitUSD float64
 	Infisical      Infisical
+	// ShopifyStores are the stores (their myshopify.com domains, in lower
+	// case) that the Shopify tools may call. Each other store is refused.
+	ShopifyStores []string
 }
 
 // Rejected is the copy for a write that the operator did not approve.
