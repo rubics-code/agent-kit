@@ -126,6 +126,9 @@ func TestABrewersRequestWaitsForAnOwnerWhoApprovesItInTheInbox(t *testing.T) {
 	if code != 200 || len(n.writes) != 1 {
 		t.Fatalf("the owner's approval: %d %s %v", code, body, n.writes)
 	}
+	if !strings.Contains(body, "owner@example.com decided this request in Approvals.") {
+		t.Fatalf("the reply after a decision comes from code, not the model: %s", body)
+	}
 	got, _ := a.inbox.Get(t.Context(), q.ID)
 	if got.State != inbox.Approved || got.DecidedBy != "owner@example.com" || got.Result == "" {
 		t.Fatalf("%+v", got)
@@ -144,8 +147,12 @@ func TestThePersonWhoAskedMayWithdrawTheRequest(t *testing.T) {
 	brewer := as(t, ft, "brewer@example.com")
 	a2aAs(t, a, brewer, "Write a note called Plants with the text: water.")
 	q := pendingOne(t, a)
-	if code, body := decideAs(a, brewer, q.ID, false); code != 200 {
+	code, body := decideAs(a, brewer, q.ID, false)
+	if code != 200 || !strings.Contains(body, "decided this request in Approvals. Not done") {
 		t.Fatalf("%d %s", code, body)
+	}
+	if qs, _ := a.inbox.List(t.Context(), time.Now().Add(-time.Hour)); len(qs) != 1 {
+		t.Fatalf("a rejection must not make a new request: %+v", qs)
 	}
 	if got, _ := a.inbox.Get(t.Context(), q.ID); got.State != inbox.Rejected || len(n.writes) != 0 {
 		t.Fatalf("%+v", got)
