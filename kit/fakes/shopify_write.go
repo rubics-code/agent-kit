@@ -217,6 +217,23 @@ func (f *Shopify) write(w http.ResponseWriter, op string, vars map[string]any) b
 			}
 		}
 		data(w, map[string]any{"metaobjects": map[string]any{"nodes": nodes}})
+	case "MetaobjectByHandle":
+		var m any
+		for i, o := range f.Metaobjects {
+			if o.Type == str("type") && o.Handle == str("handle") {
+				m = f.metaobjectNode(i)
+			}
+		}
+		data(w, map[string]any{"metaobjectByHandle": m})
+	case "ProductsByTitle":
+		q := strings.Trim(strings.TrimPrefix(str("query"), "title:"), `"`)
+		nodes := []any{}
+		for i, p := range f.Products {
+			if strings.EqualFold(p.Title, q) {
+				nodes = append(nodes, map[string]any{"id": "gid://shopify/Product/" + strconv.Itoa(i+1), "title": p.Title, "handle": p.Handle, "status": p.Status})
+			}
+		}
+		data(w, map[string]any{"products": map[string]any{"nodes": nodes}})
 	case "MetaobjectByID":
 		var m any
 		if i, ok := f.metaobjectIndex(str("id")); ok {

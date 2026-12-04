@@ -803,3 +803,40 @@ func (a *API) PublishMetaobject(ctx context.Context, id string) error {
 	}
 	return out.R.Errors.err("the publish")
 }
+
+// MetaobjectByHandle finds an entry by its handle. ok is false when there is none.
+func (a *API) MetaobjectByHandle(ctx context.Context, typ, handle string) (Metaobject, bool, error) {
+	var out struct {
+		M *gqlMetaobject `json:"metaobjectByHandle"`
+	}
+	if err := a.c.Query(ctx, "MetaobjectByHandle", metaobjectByHandleQuery, map[string]any{"type": typ, "handle": handle}, &out); err != nil {
+		return Metaobject{}, false, err
+	}
+	if out.M == nil {
+		return Metaobject{}, false, nil
+	}
+	return out.M.value(), true, nil
+}
+
+// ProductByTitle finds a product with exactly this title, with no case.
+func (a *API) ProductByTitle(ctx context.Context, title string) (CreatedProduct, bool, error) {
+	var out struct {
+		P struct {
+			Nodes []CreatedProduct `json:"nodes"`
+		} `json:"products"`
+	}
+	if err := a.c.Query(ctx, "ProductsByTitle", productsByTitleQuery, map[string]any{"query": "title:" + strconv.Quote(title)}, &out); err != nil {
+		return CreatedProduct{}, false, err
+	}
+	for _, p := range out.P.Nodes {
+		if strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(title)) {
+			return p, true, nil
+		}
+	}
+	return CreatedProduct{}, false, nil
+}
+
+// already is the answer for a request to make what is there.
+func already(what, id, status string) string {
+	return fmt.Sprintf("Already there: %s (%s, %s). Do not make it again. Go on to the next step.", what, strings.ToLower(status), id)
+}

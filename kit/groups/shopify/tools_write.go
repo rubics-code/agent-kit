@@ -73,6 +73,20 @@ func stockSummary(title string, cs []StockChange, add bool) string {
 	return b.String()
 }
 
+// unchanged gives the words for a request that changes nothing, or "".
+func unchanged(cs []StockChange) string {
+	for _, c := range cs {
+		if c.From != c.To {
+			return ""
+		}
+	}
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		parts[i] = fmt.Sprintf("%s is already %d", c.label(), c.To)
+	}
+	return "Nothing to do: " + strings.Join(parts, "; ") + ". Do not ask for this change again."
+}
+
 func stockDone(cs []StockChange) string {
 	parts := make([]string, len(cs))
 	for i, c := range cs {
@@ -105,6 +119,9 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 			cs, err := api.ResolveStock(ctx, a.Lines, false)
 			if err != nil {
 				return early[[]StockChange](err)
+			}
+			if msg := unchanged(cs); msg != "" {
+				return approval.Prep[[]StockChange]{Early: msg}, nil
 			}
 			reason := a.Reason
 			if reason == "" {
@@ -173,6 +190,11 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 		Prepare: func(ctx agent.Context, p NewProduct) (approval.Prep[string], error) {
 			if msg := CheckProduct(p); msg != "" {
 				return approval.Prep[string]{Early: msg}, nil
+			}
+			if old, ok, err := api.ProductByTitle(ctx, p.Title); err != nil {
+				return approval.Prep[string]{}, err
+			} else if ok {
+				return approval.Prep[string]{Early: already(fmt.Sprintf("the product %q", old.Title), old.ID, old.Status)}, nil
 			}
 			shop, err := api.Shop(ctx)
 			if err != nil {
@@ -310,6 +332,13 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 			d, err := api.Definition(ctx, a.Type)
 			if err != nil {
 				return early[moData](err)
+			}
+			if a.Handle != "" {
+				if old, ok, err := api.MetaobjectByHandle(ctx, a.Type, a.Handle); err != nil {
+					return approval.Prep[moData]{}, err
+				} else if ok {
+					return approval.Prep[moData]{Early: already(fmt.Sprintf("the %s %q", a.Type, old.Handle), old.ID, old.Status)}, nil
+				}
 			}
 			values, msg := CheckFields(d, a.Fields)
 			if msg != "" {

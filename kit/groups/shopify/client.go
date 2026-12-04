@@ -207,6 +207,7 @@ var scopes = map[string]string{
 	"Orders":       "read_orders (and read_all_orders for orders older than 60 days)",
 	"Publications": "read_publications", "Publish": "write_publications",
 	"Definition": "read_metaobject_definitions", "Metaobjects": "read_metaobjects", "MetaobjectByID": "read_metaobjects",
+	"MetaobjectByHandle": "read_metaobjects", "ProductsByTitle": "read_products",
 	"CreateMetaobject": "write_metaobjects", "UpdateMetaobject": "write_metaobjects",
 	"SetStock": "write_inventory", "AdjustStock": "write_inventory",
 	"CreateProduct": "write_products", "ActivateProduct": "write_products",

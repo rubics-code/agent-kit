@@ -157,3 +157,11 @@ const publishMetaobjectMutation = `mutation UpdateMetaobject($id: ID!, $metaobje
     userErrors { code field message }
   }
 }`
+
+const metaobjectByHandleQuery = `query MetaobjectByHandle($type: String!, $handle: String!) {
+  metaobjectByHandle(handle: {type: $type, handle: $handle}) { id handle type displayName capabilities { publishable { status } } }
+}`
+
+const productsByTitleQuery = `query ProductsByTitle($query: String!) {
+  products(first: 5, query: $query) { nodes { id title handle status } }
+}`

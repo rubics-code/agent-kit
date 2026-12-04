@@ -1,8 +1,10 @@
 package a2ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/rubics-code/agent-kit/kit/approval"
 )
@@ -27,9 +29,18 @@ func Entries(args map[string]any) []Entry {
 	sort.Strings(keys)
 	out := make([]Entry, 0, len(keys))
 	for _, k := range keys {
+		// The same text as the console shows after the decision: a string as
+		// it is, any other value as JSON (Go's own form is map[...]).
 		v, ok := args[k].(string)
 		if !ok {
-			v = fmt.Sprint(args[k])
+			var buf strings.Builder
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(args[k]); err != nil {
+				v = fmt.Sprint(args[k])
+			} else {
+				v = strings.TrimSpace(buf.String())
+			}
 		}
 		out = append(out, Entry{Label: k, Value: v, Mono: true})
 	}
