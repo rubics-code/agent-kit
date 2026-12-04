@@ -13,7 +13,7 @@ export function Approval({ item, busy, onAction, onDecide }: {
   onDecide: (approve: boolean) => void;
 }) {
   const ap = item.approval;
-  const title = `Approval: ${ap?.tool ?? "a tool call"}`;
+  const title = ap?.title ?? `Approval: ${ap?.tool ?? "a tool call"}`;
   const decided = item.decision;
   if (!decided && item.messages.length > 0) {
     return <A2uiBlock messages={item.messages} onAction={busy ? undefined : onAction} />;
@@ -25,13 +25,14 @@ export function Approval({ item, busy, onAction, onDecide }: {
         <span className="t">{title}</span>
         {decided && (
           <span className={`decision ${decided}`}>
-            {decided === "approved" ? "Approved" : "Rejected"} · {clock(item.decidedAt ?? item.at)}
+            {decided === "approved" ? "Approved" : "Rejected"}{item.decidedBy && item.decidedBy !== "operator" ? ` by ${item.decidedBy}` : ""} · {clock(item.decidedAt ?? item.at)}
           </span>
         )}
       </div>
       {(
         <>
           {ap && <p className="msg-text">{ap.summary}</p>}
+          {item.result && <p className="msg-text meta">Result: {item.result}</p>}
           {ap && (
             <dl>
               {Object.entries(ap.args).map(([k, v]) => (

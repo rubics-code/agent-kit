@@ -2,6 +2,8 @@ package shopify
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
@@ -220,19 +222,40 @@ func TestIsOnWithTheStoreAndATokenOrTheAppKeys(t *testing.T) {
 	}
 }
 
-func TestHasOnlyReadTools(t *testing.T) {
+func TestEachWriteNeedsApprovalAndNoReadDoes(t *testing.T) {
 	cat, err := Group.Catalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	writes := []string{SetStockTool, AddStockTool, CreateProductTool, PublishProductTool, CreateMetaobjectTool, PublishMetaobjectTool}
 	for _, m := range cat {
-		if m.Approval {
-			t.Errorf("%s needs approval, but the group reads only", m.Name)
+		if want := slices.Contains(writes, m.Name); m.Approval != want {
+			t.Errorf("%s: approval %v, want %v", m.Name, m.Approval, want)
 		}
-		names = append(names, m.Name)
 	}
-	if want := []string{"shopify_get_shop", "shopify_list_products", "shopify_list_locations", "shopify_get_inventory", "shopify_list_orders"}; !reflect.DeepEqual(names, want) {
-		t.Fatal(names)
+	if len(cat) != 14 {
+		t.Fatalf("%d tools", len(cat))
 	}
+}
+
+func TestNamesTheMissingScopeOnAccessDenied(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"errors":[{"message":"Access denied for metaobjectDefinitionByType field.","extensions":{"code":"ACCESS_DENIED"}}]}`))
+	}))
+	defer srv.Close()
+	f := fakes.NewShopify(t)
+	c := &Client{Store: dev, Token: "x", HTTP: f.HTTPClient()}
+	c.HTTP = &http.Client{Transport: rewriteTo(srv.URL)}
+	_, err := NewAPI(c, []string{dev}).Definition(t.Context(), "beer")
+	if err == nil || !strings.Contains(err.Error(), "does not have the scope read_metaobject_definitions") || !strings.Contains(err.Error(), "Do not say that the data is not there") {
+		t.Fatal(err)
+	}
+}
+
+type rewriteTo string
+
+func (u rewriteTo) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme, r.URL.Host = "http", strings.TrimPrefix(string(u), "http://")
+	return http.DefaultTransport.RoundTrip(r)
 }

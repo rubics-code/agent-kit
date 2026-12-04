@@ -233,12 +233,58 @@ func TestAnAccessUserWhoseRoleChangedCannotFinishAnApproval(t *testing.T) {
 	if _, err := a.access.users.Put(t.Context(), "owner@example.com", "brewer"); err != nil {
 		t.Fatal(err)
 	}
-	a2aAccess(t, a, as(t, ft, "owner@example.com"), approvePart(t, id, payload))
+	// The A2A check refuses the answer before it reaches the session.
+	hdr := as(t, ft, "owner@example.com")
+	hdr["Content-Type"], hdr["A2A-Version"] = "application/json", "1.0"
+	body := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"m-x","contextId":"c1","role":"ROLE_USER","parts":%s}}}`, approvePart(t, id, payload))
+	do(a.Handler, "POST", "/a2a", strings.NewReader(body), hdr)
 	if len(n.writes) != 0 {
 		t.Fatalf("writes %v", n.writes)
 	}
+	for _, e := range auditOf(t, a) {
+		if e.Outcome == audit.Done {
+			t.Fatalf("%+v", e)
+		}
+	}
+}
+
+// The inbox checks the approver's role before the run. The scope guard
+// checks it again when the tool runs, so a role that changed between the two
+// checks counts. decide here skips the first check, as a change in between
+// would.
+func TestTheGuardChecksTheApproversRoleWhenTheToolRuns(t *testing.T) {
+	n := &notebook{}
+	a, ft := inboxAgent(t, n)
+	a2aAccess(t, a, as(t, ft, "brewer@example.com"), textPart(writeMsg))
+	q := pendingOne(t, a)
+	other := &identity.Principal{ID: "brewer@example.com", Kind: identity.Person, Roles: []string{"brewer"}, Scopes: a.access.scopesOf["brewer"]}
+	if _, err := a.access.users.Put(t.Context(), "brewer2@example.com", "brewer"); err != nil {
+		t.Fatal(err)
+	}
+	other.ID = "brewer2@example.com"
+	ctx := identity.WithPrincipal(t.Context(), other)
+	if _, err := a.decide(ctx, q, true, other.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	got := auditOf(t, a)
-	if len(got) < 2 || got[0].Outcome != audit.Denied || !strings.Contains(got[0].Detail, "answered the approval") || got[0].UserID != "owner@example.com" {
-		t.Fatalf("%+v", got)
+	if len(n.writes) != 0 || got[0].Outcome != audit.Denied || !strings.Contains(got[0].Detail, "may not approve") {
+		t.Fatalf("writes %v\n%+v", n.writes, got)
+	}
+}
+
+func TestWithoutRolesOnlyTheAskerDecidesInTheInbox(t *testing.T) {
+	n := &notebook{}
+	a, _ := build(t, teamConfig(t, n, filepath.Join(t.TempDir(), "a.db")), credentials.Environ{})
+	if _, _, ok := confirmation(a2aWithToken(t, a, writerToken, textPart(writeMsg))); !ok {
+		t.Fatal("no approval")
+	}
+	q := pendingOne(t, a)
+	reader := map[string]string{"Host": "agent.example.test", "Authorization": "Bearer " + readerToken}
+	if code, _ := decideAs(a, reader, q.ID, true); code != 403 || len(n.writes) != 0 {
+		t.Fatalf("%d %v", code, n.writes)
+	}
+	writer := map[string]string{"Host": "agent.example.test", "Authorization": "Bearer " + writerToken}
+	if code, body := decideAs(a, writer, q.ID, true); code != 200 || len(n.writes) != 1 {
+		t.Fatalf("%d %s %v", code, body, n.writes)
 	}
 }

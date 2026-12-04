@@ -97,6 +97,11 @@ type Guard struct {
 	// the reason to refuse the call, or "" to let it run. The Cloudflare
 	// Access sign-in uses it for the tools of each role.
 	Allow func(p *identity.Principal, tool string) string
+	// Delegate, when it is set, may let a person answer an approval in the
+	// session of another user, as the Kit's approvals inbox does. It gives
+	// the reason to refuse, or "" to let the answer through. Without it, a
+	// person acts only in their own sessions.
+	Delegate func(ctx agent.Context, p *identity.Principal, tool string) string
 
 	denied sync.Map // invocation id + call id, for the calls that Before refused
 }
@@ -140,8 +145,19 @@ func (g *Guard) before(ctx agent.Context, t tool.Tool, args map[string]any) (map
 	if !ok {
 		return g.deny(ctx, t, args, nil, "no signed-in user")
 	}
-	if !p.Local && ctx.UserID() != p.ID {
-		return g.deny(ctx, t, args, p, "this session belongs to another user")
+	tc := ctx.ToolConfirmation()
+	delegated := !p.Local && ctx.UserID() != p.ID
+	if delegated {
+		why := "this session belongs to another user"
+		if tc != nil && g.Delegate != nil {
+			why = g.Delegate(ctx, p, t.Name())
+		}
+		if why != "" {
+			return g.deny(ctx, t, args, p, why)
+		}
+		if !tc.Confirmed {
+			return nil, nil // a rejection runs no tool
+		}
 	}
 	need, ok := g.Rules[t.Name()]
 	if !ok {
@@ -149,12 +165,12 @@ func (g *Guard) before(ctx agent.Context, t tool.Tool, args map[string]any) (map
 	}
 	if missing := p.Missing(need...); len(missing) > 0 {
 		who := "you do not"
-		if ctx.ToolConfirmation() != nil {
+		if tc != nil {
 			who = "the person who answered the approval does not"
 		}
 		return g.deny(ctx, t, args, p, fmt.Sprintf("%s hold the scope %s for %s", who, strings.Join(missing, ", "), t.Name()))
 	}
-	if g.Allow != nil {
+	if g.Allow != nil && !delegated {
 		if why := g.Allow(p, t.Name()); why != "" {
 			return g.deny(ctx, t, args, p, why)
 		}

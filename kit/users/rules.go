@@ -20,6 +20,12 @@ type Rules struct {
 	// Everyone are tools that each role may use, for example the Kit's
 	// dashboard card.
 	Everyone []string
+	// Approve names, for a write tool, the roles that may approve it, besides
+	// the admin. A key is a tool name or "group:<id>". A write tool that no
+	// key names is approved by the person who asked, as each role that may
+	// use it may approve it. With a key, a request from another role waits
+	// for one of these roles.
+	Approve map[string][]string
 }
 
 // GroupKey is the Tools key for every tool of a group.
@@ -56,7 +62,49 @@ func (r Rules) Check() error {
 			}
 		}
 	}
+	for key, roles := range r.Approve {
+		for _, role := range roles {
+			if !seen[role] {
+				return fmt.Errorf("the approve rule %q names the role %q, which is not in the role list", key, role)
+			}
+		}
+	}
 	return nil
+}
+
+// approvers gives the approve rule of a tool, and whether it has one.
+func (r Rules) approvers(tool, group string) ([]string, bool) {
+	if roles, ok := r.Approve[tool]; ok {
+		return roles, true
+	}
+	if group != "" {
+		if roles, ok := r.Approve[GroupKey(group)]; ok {
+			return roles, true
+		}
+	}
+	return nil, false
+}
+
+// MayApprove is true when role may approve a request for the tool.
+func (r Rules) MayApprove(role, tool, group string) bool {
+	if role == "" {
+		return false
+	}
+	if role == r.Admin() {
+		return true
+	}
+	roles, ok := r.approvers(tool, group)
+	if !ok {
+		return r.Allows(role, tool, group)
+	}
+	return slices.Contains(roles, role)
+}
+
+// Approvers names the roles, besides the admin, that may approve a request
+// for the tool. It is empty when the person who asked approves it.
+func (r Rules) Approvers(tool, group string) []string {
+	roles, _ := r.approvers(tool, group)
+	return roles
 }
 
 // Allows is true when role may use the tool. group is the tool's group id,

@@ -178,13 +178,14 @@ func (t *teamAccess) allow(p *identity.Principal, name string) string {
 	return ""
 }
 
-// indexScopes sets scopesOf from the scope rules of the tools.
+// indexScopes sets scopesOf from the scope rules of the tools: the tools
+// that a role may use, and the tools that it may approve.
 func (t *teamAccess) indexScopes(rules scopes.Rules) {
 	t.scopesOf = map[string]identity.Scopes{}
 	for _, role := range t.rules.Roles {
 		var mine []string
 		for name, need := range rules {
-			if t.allows(role, name) {
+			if t.allows(role, name) || t.rules.MayApprove(role, name, t.groupOf[name]) {
 				mine = append(mine, need...)
 			}
 		}

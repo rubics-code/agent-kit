@@ -25,12 +25,18 @@ const (
 // ADK runs the tool again with the answer, Gate returns Approved or Rejected.
 // An approval for other arguments is an error.
 func Gate(ctx agent.Context, tool, summary string, args any) (Decision, error) {
+	return GateTitled(ctx, tool, "", summary, args)
+}
+
+// GateTitled is Gate with a plain title for the request.
+func GateTitled(ctx agent.Context, tool, title, summary string, args any) (Decision, error) {
 	c := ctx.ToolConfirmation()
 	if c == nil {
 		ap, err := NewApproval(tool, summary, args)
 		if err != nil {
 			return Pending, err
 		}
+		ap.Title = title
 		return Pending, ctx.RequestConfirmation(ap.Summary, ap)
 	}
 	if !c.Confirmed {

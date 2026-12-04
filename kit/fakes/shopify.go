@@ -23,16 +23,32 @@ const (
 // ShopifyVariant is a variant in the Shopify fake. Stock is the on hand
 // count at each location, by location name.
 type ShopifyVariant struct {
-	Title string
-	SKU   string
-	Price string
-	Stock map[string]int
+	Title     string
+	SKU       string
+	Price     string
+	Stock     map[string]int
+	Untracked bool
 }
 
 // ShopifyProduct is a product in the Shopify fake.
 type ShopifyProduct struct {
 	Title, Handle, Status, ProductType string
 	Variants                           []ShopifyVariant
+	Channels                           []string
+}
+
+// ShopifyField is a field of a metaobject definition in the fake.
+type ShopifyField struct {
+	Key, Name, Type string
+	Required        bool
+	Choices         []string
+	Min, Max        string
+}
+
+// ShopifyMetaobject is a metaobject entry in the fake.
+type ShopifyMetaobject struct {
+	Type, Handle, Status string
+	Fields               map[string]string
 }
 
 // ShopifyLine is an order line in the Shopify fake.
@@ -71,7 +87,13 @@ type Shopify struct {
 	Locations []string
 	Products  []ShopifyProduct
 	Orders    []ShopifyOrder
-	calls     []ShopifyCall
+	Channels  []string
+	// Definitions are the metaobject definitions, by type. Names are the
+	// display names of the types.
+	Definitions map[string][]ShopifyField
+	Names       map[string]string
+	Metaobjects []ShopifyMetaobject
+	calls       []ShopifyCall
 }
 
 // NewShopify starts a fake store with sample data: two beers, two locations
@@ -89,6 +111,20 @@ func NewShopify(t testing.TB) *Shopify {
 			}},
 		},
 	}
+	f.Channels = []string{"Online Store", "Point of Sale"}
+	f.Names = map[string]string{"beer": "Beer"}
+	f.Definitions = map[string][]ShopifyField{"beer": {
+		{Key: "name", Name: "Name", Type: "single_line_text_field", Required: true},
+		{Key: "number", Name: "Range number", Type: "number_integer", Required: true, Min: "1"},
+		{Key: "style", Name: "Style", Type: "single_line_text_field", Required: true},
+		{Key: "abv", Name: "ABV (%)", Type: "number_decimal", Required: true, Min: "0", Max: "20"},
+		{Key: "hops", Name: "Hops", Type: "list.single_line_text_field"},
+		{Key: "swatch", Name: "Liquid colour", Type: "color", Required: true},
+		{Key: "pouring", Name: "On tap now", Type: "boolean"},
+		{Key: "availability", Name: "Where to get it", Type: "single_line_text_field", Choices: []string{"At the bar only", "In the shop & at the bar"}},
+		{Key: "product", Name: "Product", Type: "product_reference"},
+	}}
+	f.Metaobjects = []ShopifyMetaobject{{Type: "beer", Handle: "oasis", Status: "ACTIVE", Fields: map[string]string{"name": "Oasis", "number": "1", "style": "West Coast Pilsner", "abv": "4.8", "swatch": "#E9A93B"}}}
 	syd, _ := time.LoadLocation(f.Timezone)
 	f.Orders = []ShopifyOrder{
 		{Name: "#1001", CreatedAt: time.Date(2026, 11, 1, 0, 30, 0, 0, syd), Source: "pos", Location: "Taproom", Total: "13.00",
@@ -204,7 +240,7 @@ func (f *Shopify) serve(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				all = append(all, map[string]any{"id": variantID(i, j), "title": v.Title, "sku": v.SKU, "displayName": p.Title + " - " + v.Title,
-					"inventoryItem": map[string]any{"tracked": true, "inventoryLevels": map[string]any{"nodes": levels}}})
+					"inventoryItem": map[string]any{"tracked": !v.Untracked, "inventoryLevels": map[string]any{"nodes": levels}}})
 			}
 		}
 		send(w, 200, map[string]any{"data": map[string]any{"productVariants": paged(all, int(n), after)}})
@@ -229,7 +265,9 @@ func (f *Shopify) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		send(w, 200, map[string]any{"data": map[string]any{"orders": paged(all, int(n), after)}})
 	default:
-		gqlErr(w, 200, "the fake does not know the operation "+req.OperationName)
+		if !f.write(w, req.OperationName, req.Variables) {
+			gqlErr(w, 200, "the fake does not know the operation "+req.OperationName)
+		}
 	}
 }
 

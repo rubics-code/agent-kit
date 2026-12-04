@@ -17,6 +17,9 @@ import (
 
 // Prep is what a write tool's Prepare gives the gate.
 type Prep[D any] struct {
+	// Title is one plain line for a person, for example "Add received stock:
+	// 2 Oasis cans". Code writes it. Optional.
+	Title string
 	// Summary is the approval text. Code writes it from the arguments.
 	Summary string
 	// Args is what the gate hashes, when it differs from the raw arguments
@@ -109,7 +112,7 @@ func Tool[A, D any](s Spec[A, D]) (tool.Tool, error) {
 			if pre.Args != nil {
 				hashed = pre.Args
 			}
-			d, err := Gate(ctx, s.Name, pre.Summary, hashed)
+			d, err := GateTitled(ctx, s.Name, pre.Title, pre.Summary, hashed)
 			switch {
 			case d == Pending && err == nil:
 				return map[string]any{"status": "waiting for approval"}, nil

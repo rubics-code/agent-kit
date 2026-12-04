@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 
 // Markdown renders the small part of Markdown that a model writes in a chat
-// answer: paragraphs, lists, headings, bold, italic, inline code, code
-// blocks and links. It builds React nodes and never sets HTML, so a model's
+// answer: paragraphs, lists, headings, tables, bold, italic, inline code,
+// code blocks and links. It builds React nodes and never sets HTML, so a model's
 // text cannot add a script or an element. A link must be http or https.
 export function Markdown({ text }: { text: string }) {
   return <div className="md">{blocks(text)}</div>;
@@ -12,12 +12,49 @@ type Block =
   | { kind: "p"; lines: string[] }
   | { kind: "ul" | "ol"; items: string[]; start: number }
   | { kind: "h"; text: string }
-  | { kind: "code"; lines: string[] };
+  | { kind: "code"; lines: string[] }
+  | { kind: "table"; head: string[]; align: Align[]; rows: string[][] };
+
+type Align = "left" | "center" | "right" | undefined;
 
 const bullet = /^\s*[-*+]\s+(.*)$/;
 const numbered = /^\s*(\d{1,6})[.)]\s+(.*)$/;
 const heading = /^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/;
 const fence = /^\s*```/;
+const tableRow = /^\s*\|.*\|\s*$/;
+const tableRule = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+// cells splits a table row on its pipes. A pipe inside backticks or after a
+// backslash stays in the cell.
+export function cells(row: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let code = false;
+  const s = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === "\\" && s[i + 1] === "|") {
+      cur += "|";
+      i++;
+    } else if (c === "`") {
+      code = !code;
+      cur += c;
+    } else if (c === "|" && !code) {
+      out.push(cur.trim());
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function alignOf(rule: string): Align {
+  const r = rule.trim();
+  if (r.startsWith(":") && r.endsWith(":")) return "center";
+  if (r.endsWith(":")) return "right";
+  if (r.startsWith(":")) return "left";
+  return undefined;
+}
 
 export function parseBlocks(text: string): Block[] {
   const out: Block[] = [];
@@ -38,6 +75,19 @@ export function parseBlocks(text: string): Block[] {
     }
     if (line.trim() === "") {
       flush();
+      continue;
+    }
+    if (tableRow.test(line) && i + 1 < lines.length && tableRule.test(lines[i + 1]!)) {
+      flush();
+      const head = cells(line);
+      const align = cells(lines[i + 1]!).map(alignOf);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && tableRow.test(lines[i]!); i++) {
+        const r = cells(lines[i]!);
+        rows.push(head.map((_, j) => r[j] ?? ""));
+      }
+      i--;
+      out.push({ kind: "table", head, align, rows });
       continue;
     }
     const h = heading.exec(line);
@@ -91,6 +141,21 @@ function blocks(text: string): ReactNode[] {
         return <ol key={i} start={b.start}>{b.items.map((t, j) => <li key={j}>{inline(t)}</li>)}</ol>;
       case "code":
         return <pre key={i}><code>{b.lines.join("\n")}</code></pre>;
+      case "table":
+        return (
+          <div key={i} className="md-table-wrap">
+            <table className="md-table">
+              <thead>
+                <tr>{b.head.map((h, j) => <th key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>{inline(h)}</th>)}</tr>
+              </thead>
+              <tbody>
+                {b.rows.map((r, k) => (
+                  <tr key={k}>{r.map((c, j) => <td key={j} style={b.align[j] ? { textAlign: b.align[j] } : undefined}>{inline(c)}</td>)}</tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
     }
   });
 }

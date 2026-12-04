@@ -110,6 +110,9 @@ type Config struct {
 
 	// Now replaces the clock, for tests.
 	Now func() time.Time
+	// ApprovalTTL is how long a request for approval waits before it
+	// expires. Default DefaultApprovalTTL (7 days).
+	ApprovalTTL time.Duration
 
 	environ credentials.Environ
 }
