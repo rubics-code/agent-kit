@@ -51,11 +51,15 @@ func Entries(args map[string]any) []Entry {
 func KitApprovalCard(confirmationID string, ap approval.Approval) []any {
 	ctx := M{"confirmationId": confirmationID, "argsHash": ap.ArgsHash}
 	event := func(name string) M { return M{"event": M{"name": name, "context": ctx}} }
-	return Surface("approval-"+confirmationID, KitCatalog, []any{M{
+	root := M{
 		"id": "root", "component": "Approval",
 		"tool": ap.Tool, "summary": ap.Summary, "argsHash": ap.ArgsHash, "entries": Entries(ap.Args),
 		"approve": event(ActionApprove), "reject": event(ActionReject),
-	}})
+	}
+	if ap.Title != "" {
+		root["title"] = ap.Title
+	}
+	return Surface("approval-"+confirmationID, KitCatalog, []any{root})
 }
 
 // Choice pairs a catalog with the approval card in that catalog.

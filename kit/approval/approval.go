@@ -10,7 +10,10 @@ import (
 // Approval is the payload that the Kit puts on a confirmation. Code makes it
 // from the arguments. The model never writes it.
 type Approval struct {
-	Tool     string         `json:"tool"`
+	Tool string `json:"tool"`
+	// Title is one plain line for a person, for example "Add a new beer:
+	// Night Swim". It is not part of the hash.
+	Title    string         `json:"title,omitempty"`
 	Summary  string         `json:"summary"`
 	ArgsHash string         `json:"argsHash"`
 	Args     map[string]any `json:"args"`

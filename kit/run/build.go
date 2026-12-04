@@ -37,6 +37,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/dashboard"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/infisical"
 	"github.com/rubics-code/agent-kit/kit/policy"
 	"github.com/rubics-code/agent-kit/kit/providers"
@@ -66,6 +67,7 @@ type Agent struct {
 	cfg     Config
 	db      *gorm.DB
 	access  *teamAccess
+	inbox   *inbox.Store
 	stderr  io.Writer
 }
 
@@ -257,6 +259,9 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
+	if a.inbox, err = inbox.New(a.db); err != nil {
+		return err
+	}
 	cardTool, err := dash.Tool()
 	if err != nil {
 		return err
@@ -370,7 +375,11 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 			return err
 		}
 	}
-	plugins := runner.PluginConfig{Plugins: []*plugin.Plugin{guard}}
+	recorder, err := a.inbox.Recorder()
+	if err != nil {
+		return err
+	}
+	plugins := runner.PluginConfig{Plugins: []*plugin.Plugin{guard, recorder}}
 	a.appName = ag.Name()
 	rc := runner.Config{AppName: ag.Name(), Agent: ag, SessionService: sessions, PluginConfig: plugins, Compaction: comp}
 	if a.Runner, err = runner.New(rc); err != nil {
@@ -397,14 +406,16 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		RunnerConfig:         rc,
 		RunConfig:            agent.RunConfig{StreamingMode: agent.StreamingModeSSE},
 		A2APartConverter:     a2ui.ToGenAI,
-		AfterExecuteCallback: a2ui.ApprovalCards(a2ui.DefaultChoices...),
+		AfterExecuteCallback: a2ui.ApprovalCardsFor(a.cardView, a2ui.DefaultChoices...),
 	})
 	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(card))
-	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(callerUser{}))))
+	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(callerUser{}, approvalRights{a: a}))))
 	mux.Handle("/kit/dashboard", dash.Handler())
 	mux.Handle("/kit/dashboard/", dash.Handler())
 	mux.Handle("/kit/transcribe", transcribe.Handler(stt))
 	mux.HandleFunc("GET /kit/info", a.info)
+	mux.HandleFunc("GET /kit/approvals", a.listApprovals)
+	mux.HandleFunc("POST /kit/approvals/{id}", a.decideApproval)
 	if cfg.Routes != nil {
 		if err := cfg.Routes(a.Kit, mux); err != nil {
 			return err
