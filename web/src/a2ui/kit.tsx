@@ -58,9 +58,12 @@ export const ApprovalApi = {
   name: "Approval",
   schema: z.object({
     tool: z.string(),
+    title: z.string().optional(),
     summary: z.string(),
     entries: z.array(Entry).optional(),
     argsHash: z.string(),
+    mayApprove: z.boolean().optional(),
+    waitsFor: z.string().optional(),
     approve: CommonSchemas.Action,
     reject: CommonSchemas.Action,
   }),
@@ -136,22 +139,28 @@ const Button = createComponentImplementation(ButtonApi, ({ props }) => (
   <button type="button" className={`btn ${props.variant ?? "default"}`} onClick={() => props.action?.()}>{props.label}</button>
 ));
 
-const Approval = createComponentImplementation(ApprovalApi, ({ props }) => (
-  <section className="approval" aria-label={`Approval: ${props.tool}`}>
+const Approval = createComponentImplementation(ApprovalApi, ({ props }) => {
+  const title = props.title ?? `Approval: ${props.tool}`;
+  const may = props.mayApprove !== false;
+  return (
+  <section className="approval" aria-label={title}>
     <div className="approval-head">
       <IconShield />
-      <span className="t">Approval: {props.tool}</span>
+      <span className="t">{title}</span>
+      {!may && <span className="waits">Waits for {props.waitsFor ?? "another person"}</span>}
     </div>
+    {may && props.title && <p className="msg-text question">Does this look right?</p>}
     <p className="msg-text">{props.summary}</p>
     {props.entries && props.entries.length > 0 && <FieldList entries={props.entries} />}
     <div className="btn-row">
-      <button type="button" className="btn primary" onClick={() => props.approve?.()}>Approve</button>
-      <button type="button" className="btn" onClick={() => props.reject?.()}>Reject</button>
+      {may && <button type="button" className="btn primary" onClick={() => props.approve?.()}>Approve</button>}
+      <button type="button" className="btn" onClick={() => props.reject?.()}>{may ? "Reject" : "Withdraw"}</button>
     </div>
     <div className="foot">
       Code wrote this summary from the tool call. The model did not write it. <span className="mono" title="The approval binds to this hash of the arguments.">{props.argsHash.slice(0, 19)}…</span>
     </div>
   </section>
-));
+  );
+});
 
 export const kitCatalog = new Catalog(KIT_CATALOG, "1.0", [Card, Stack, Text, Table, StatusList, Fields, Button, Approval], []);

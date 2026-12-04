@@ -1,9 +1,9 @@
 import type { Agent } from "../lib/storage";
 import type { Thread } from "../lib/thread";
 import { agentColor, ago, initial } from "../lib/look";
-import { IconBoard, IconLogo, IconPlus } from "./icons";
+import { IconBoard, IconLogo, IconPlus, IconShield } from "./icons";
 
-export function Sidebar({ agents, threads, agentId, threadId, route, busyThread, dashboardMeta, now, onAgent, onThread, onNewThread }: {
+export function Sidebar({ agents, threads, agentId, threadId, route, busyThread, dashboardMeta, now, waiting = 0, waitingThreads, onAgent, onThread, onNewThread }: {
   agents: Agent[];
   threads: Thread[];
   agentId?: string;
@@ -12,6 +12,8 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
   busyThread?: string;
   dashboardMeta: string;
   now: number;
+  waiting?: number;
+  waitingThreads?: Set<string>;
   onAgent: (id: string) => void;
   onThread: (id: string) => void;
   onNewThread: () => void;
@@ -31,6 +33,15 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
           <span className="title-sm">Dashboard</span>
           <span className="meta">{dashboardMeta}</span>
         </span>
+      </a>
+
+      <a href="#/approvals" className="dash-link" aria-current={route === "approvals" ? "page" : undefined}>
+        <span className="icon-tile"><IconShield /></span>
+        <span className="stack">
+          <span className="title-sm">Approvals</span>
+          <span className="meta">{waiting === 0 ? "Nothing waits for you" : `${waiting} wait${waiting === 1 ? "s" : ""} for you`}</span>
+        </span>
+        {waiting > 0 && <span className="count-badge" aria-label={`${waiting} requests wait for you`}>{waiting}</span>}
       </a>
 
       <nav aria-label="Agents" className="stack" style={{ gap: 2 }}>
@@ -61,8 +72,9 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
             <button key={t.id} type="button" className="row-btn thread-row" aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
               <span className="stack" style={{ flex: 1, gap: 2 }}>
                 <span className="meta" style={{ color: "var(--text)", fontSize: 13 }}>{t.title}</span>
-                <span className="meta" style={{ color: "var(--faint)" }}>{ago(t.updatedAt, now)}{t.pendingTaskId ? " · waits for you" : ""}</span>
+                <span className="meta" style={{ color: "var(--faint)" }}>{ago(t.updatedAt, now)}{waitingThreads?.has(t.id) ? " · waits for you" : ""}</span>
               </span>
+              {waitingThreads?.has(t.id) && <span className="wait-dot" aria-label="A request waits for you" />}
               {t.id === busyThread && <span className="live-tag">LIVE</span>}
             </button>
           ))}

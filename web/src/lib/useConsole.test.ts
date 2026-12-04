@@ -11,7 +11,7 @@ describe("a new message while a request waits", () => {
         { kind: "user", id: "u", text: "hi", at: 3 },
       ],
     } as unknown as Thread;
-    expect(openApprovals(t)).toEqual([{ confirmationId: "c1", argsHash: "h1" }]);
+    expect(openApprovals(t)).toEqual([{ confirmationId: "c1", argsHash: "h1", mayApprove: true }]);
     expect(openApprovals(undefined)).toEqual([]);
   });
 

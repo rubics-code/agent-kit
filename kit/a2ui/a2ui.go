@@ -85,6 +85,21 @@ type CardBuilder func(confirmationID string, ap approval.Approval) []any
 // each confirmation in an input-required status. It uses the first choice
 // whose catalog the client renders, and adds no card when there is none.
 func ApprovalCards(choices ...Choice) adka2a.AfterExecuteCallback {
+	return ApprovalCardsFor(nil, choices...)
+}
+
+// CardView is what a card shows for the person who sees it.
+type CardView struct {
+	// MayApprove is false when this person may not approve the request.
+	MayApprove bool
+	// WaitsFor names the approvers, for example "an owner".
+	WaitsFor string
+}
+
+// ApprovalCardsFor is ApprovalCards, with a view for the person who sees
+// each card. A card for a person who may not approve it has no buttons and
+// says whom it waits for (Kit catalog), or has no Approve button (basic).
+func ApprovalCardsFor(view func(context.Context, approval.Approval) CardView, choices ...Choice) adka2a.AfterExecuteCallback {
 	return func(ctx adka2a.ExecutorContext, ev *a2a.TaskStatusUpdateEvent, err error) error {
 		if err != nil || ev == nil || ev.Status.State != a2a.TaskStateInputRequired || ev.Status.Message == nil {
 			return err
@@ -103,7 +118,11 @@ func ApprovalCards(choices ...Choice) adka2a.AfterExecuteCallback {
 		for _, p := range ev.Status.Message.Parts {
 			id, ap, ok := PendingApproval(p)
 			if ok {
-				cards = append(cards, Part(build(id, ap)))
+				msgs := build(id, ap)
+				if view != nil {
+					annotate(msgs, view(ctx, ap))
+				}
+				cards = append(cards, Part(msgs))
 			}
 		}
 		ev.Status.Message.Parts = append(ev.Status.Message.Parts, cards...)
@@ -160,4 +179,67 @@ func ToGenAI(_ context.Context, _ a2a.Event, p *a2a.Part) (*genai.Part, error) {
 	}
 	b, _ := json.Marshal(p.Data())
 	return genai.NewPartFromText("A2UI event from the client: " + string(b)), nil
+}
+
+// Decision is a person's answer to one confirmation, in an A2A part.
+type Decision struct {
+	ID      string
+	Approve bool
+}
+
+// Decisions reads the answers to confirmations in an A2A part: an A2UI
+// Approve or Reject action, or an adk_request_confirmation function response.
+func Decisions(p *a2a.Part) []Decision {
+	if p == nil || p.Data() == nil {
+		return nil
+	}
+	if p.Metadata["mimeType"] == MIMEType {
+		actions, err := decode[[]action](p.Data())
+		if err != nil {
+			return nil
+		}
+		var out []Decision
+		for _, a := range actions {
+			if a.Action == nil || (a.Action.Name != ActionApprove && a.Action.Name != ActionReject) {
+				continue
+			}
+			id, _ := a.Action.Context["confirmationId"].(string)
+			out = append(out, Decision{ID: id, Approve: a.Action.Name == ActionApprove})
+		}
+		return out
+	}
+	fr, err := decode[genai.FunctionResponse](p.Data())
+	if err != nil || fr.Name != toolconfirmation.FunctionCallName || fr.ID == "" {
+		return nil
+	}
+	ok, _ := fr.Response["confirmed"].(bool)
+	return []Decision{{ID: fr.ID, Approve: ok}}
+}
+
+// annotate puts the view on a card's root component.
+func annotate(msgs []any, v CardView) {
+	for _, m := range msgs {
+		up, ok := m.(M)["updateComponents"].(M)
+		if !ok {
+			continue
+		}
+		comps, _ := up["components"].([]any)
+		for i, c := range comps {
+			cm, ok := c.(M)
+			if !ok {
+				continue
+			}
+			if cm["id"] == "root" && cm["component"] == "Approval" {
+				cm["mayApprove"] = v.MayApprove
+				if v.WaitsFor != "" {
+					cm["waitsFor"] = v.WaitsFor
+				}
+			}
+			// The basic card: no Approve button for a person who may not.
+			if !v.MayApprove && cm["id"] == "buttons" {
+				cm["children"] = []any{"reject"}
+			}
+			comps[i] = cm
+		}
+	}
 }

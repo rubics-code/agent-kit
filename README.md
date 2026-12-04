@@ -98,6 +98,17 @@ A tool that makes a password or a key gives it to the secret sink, or to the sec
 - `run.Config.HTTPClient`, `Store` and `Secrets` replace the outside client, the secret store and the secret sink, for an eval. `tokens.Transport.Observe` gets the provider's usage of each model call.
 - An agent in another module gets the Kit with no console build. Build the console from the same commit (`npm ci && npm run build` in `web/`), and give the folder in `run.Config.ConsoleDir` or `<PREFIX>_CONSOLE_DIR`.
 
+## Approvals by role and the inbox
+
+`users.Rules.Approve` names, for a write tool, the roles that may approve it. A request from another role then waits for one of them:
+
+- The A2A interceptor refuses an approval from a person who may not give it, before it reaches the session. The person who asked may always withdraw (reject) the request.
+- The `kit/inbox` plugin records each request (`kit_approvals`): who asked, the thread, the tool, a plain title (`approval.Prep.Title`), the summary, the decision and the tool's result.
+- `GET /kit/approvals` lists the requests that the signed-in person may decide or asked for. `POST /kit/approvals/{id}` with `{"approve": true}` sends the decision into the asker's session, where the tool runs. A request expires after `Config.ApprovalTTL` (default 7 days).
+- The console has an Approvals page with a badge, a dot on a thread with an open request, and cards that say "Waits for an owner" for a person who may not approve.
+
+A tool with no `Approve` entry works as before: the person who asks approves.
+
 ## Auth
 
 On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.

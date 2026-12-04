@@ -2,7 +2,7 @@
 // that the logic is easy to test.
 import { A2UI_MIME, type Artifact, type Part, type StreamEvent } from "./a2a";
 
-export type Approval = { tool: string; summary: string; argsHash: string; args: Record<string, unknown> };
+export type Approval = { tool: string; title?: string; summary: string; argsHash: string; args: Record<string, unknown> };
 
 export type Item =
   | { kind: "user"; id: string; text: string; at: number; voice?: boolean }
@@ -17,6 +17,8 @@ export type Item =
       approval?: Approval;
       decision?: "approved" | "rejected";
       decidedAt?: number;
+      decidedBy?: string;
+      result?: string;
       at: number;
     }
   | { kind: "surface"; id: string; surfaceId: string; messages: unknown[]; at: number; title?: string; onDashboard?: boolean }
@@ -157,11 +159,19 @@ export function surfaceOf(messages: unknown[]): string | undefined {
   return undefined;
 }
 
-export function decide(t: Thread, confirmationId: string, decision: "approved" | "rejected", now: number): Thread {
+export function decide(t: Thread, confirmationId: string, decision: "approved" | "rejected", now: number, more: { decidedBy?: string; result?: string } = {}): Thread {
+  const ap = t.items.find((i) => i.kind === "approval" && i.confirmationId === confirmationId);
+  const tool = ap && ap.kind === "approval" ? ap.approval?.tool : undefined;
+  const chip = tool ? findLastIndex(t.items, (x) => x.kind === "tool" && x.name === tool && x.state === "waiting") : -1;
   return {
     ...t,
     updatedAt: now,
-    items: t.items.map((i) => (i.kind === "approval" && i.confirmationId === confirmationId ? { ...i, decision, decidedAt: now } : i)),
+    items: t.items.map((i, n) => {
+      if (i.kind === "approval" && i.confirmationId === confirmationId) return { ...i, decision, decidedAt: now, ...more };
+      // The tool's chip leaves "waits for approval" when another person decides.
+      if (n === chip && i.kind === "tool" && more.result !== undefined) return { ...i, state: decision === "approved" ? "done" : "rejected" };
+      return i;
+    }),
   };
 }
 

@@ -5,12 +5,13 @@ import { catalogIds } from "./catalogIds";
 import { agentId, loadAgents, loadThreads, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
 import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } from "./dashboard";
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
+import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
 
-export type Route = { name: "thread" | "dashboard" | "connect"; threadId?: string };
+export type Route = { name: "thread" | "dashboard" | "connect" | "approvals"; threadId?: string };
 
 export function parseRoute(hash: string): Route {
   const [, name, id] = hash.replace(/^#/, "").split("/");
-  if (name === "dashboard" || name === "connect") return { name };
+  if (name === "dashboard" || name === "connect" || name === "approvals") return { name };
   if (name === "t" && id) return { name: "thread", threadId: id };
   return { name: "thread" };
 }
@@ -28,6 +29,8 @@ export function useConsole() {
   const [cards, setCards] = useState<DashCard[]>([]);
   const [dashError, setDashError] = useState<string>();
   const [dashTick, setDashTick] = useState(0);
+  const [inbox, setInbox] = useState<Inbox>();
+  const [inboxError, setInboxError] = useState<string>();
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
 
@@ -99,19 +102,24 @@ export function useConsole() {
         setDraftId(newId());
       }
       const before = threadsRef.current.find((x) => x.id === id);
-      const open = openApprovals(before);
+      const all = openApprovals(before);
+      // A request that this person may approve is withdrawn by a new
+      // message. A request that waits for another person stays open in
+      // Approvals.
+      const mine = all.filter((o) => o.mayApprove);
       void (async () => {
-        let pending = before?.pendingTaskId;
+        const pending = before?.pendingTaskId;
         // A request that waits for approval holds the task, and the agent
         // drops a text that arrives with it. So a new message first rejects
         // each open request, then goes on its own.
-        if (open.length > 0 && pending) {
+        if (mine.length > 0 && pending) {
           const now2 = Date.now();
-          update(id, (x) => open.reduce((acc, o) => decide(acc, o.confirmationId, "rejected", now2), x));
-          await run(target, id, open.map((o) => rejection(o.confirmationId, o.argsHash)), pending);
-          pending = threadsRef.current.find((x) => x.id === id)?.pendingTaskId;
+          update(id, (x) => mine.reduce((acc, o) => decide(acc, o.confirmationId, "rejected", now2), x));
+          await run(target, id, mine.map((o) => rejection(o.confirmationId, o.argsHash)), pending);
         }
-        await run(target, id, [{ text }], pending);
+        // A text never goes into a task that waits for an answer: the agent
+        // drops it there. It starts a new task in the same thread.
+        await run(target, id, [{ text }], undefined);
       })();
       return id;
     },
@@ -209,14 +217,57 @@ export function useConsole() {
   );
 
   const busyThread = Object.entries(busy).find(([, v]) => v)?.[0];
-  return { agents, setAgents, threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy };
+  const refreshInbox = useCallback(async () => {
+    if (!agent) return;
+    try {
+      const box = await fetchInbox(agent, location.origin);
+      setInbox(box);
+      setInboxError(undefined);
+      // A request that another person decided: show the decision on its card.
+      for (const r of box.requests) {
+        if (r.state === "pending") continue;
+        const t = threadsRef.current.find((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === r.id && !i.decision));
+        if (t) update(t.id, (x) => decide(x, r.id, r.state === "approved" ? "approved" : "rejected", r.decidedAt ? Date.parse(r.decidedAt) : Date.now(), { decidedBy: r.decidedBy, result: r.result ?? "" }));
+      }
+      // A request decided here or on another device: add who and the result.
+      for (const r of box.requests) {
+        if (r.state === "pending" || !r.result) continue;
+        const t = threadsRef.current.find((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === r.id && i.decision && i.result === undefined));
+        if (t) update(t.id, (x) => ({ ...x, items: x.items.map((i) => (i.kind === "approval" && i.confirmationId === r.id ? { ...i, decidedBy: r.decidedBy, result: r.result } : i)) }));
+      }
+    } catch (e) {
+      setInboxError(e instanceof Error ? e.message : String(e));
+    }
+  }, [agent, update]);
+
+  useEffect(() => {
+    void refreshInbox();
+    const t = setInterval(() => void refreshInbox(), 20_000);
+    return () => clearInterval(t);
+  }, [refreshInbox, dashTick]);
+
+  // decideInInbox approves or rejects a request from the Approvals page. The
+  // tool runs in the thread of the person who asked.
+  const decideInInbox = useCallback(
+    async (id: string, approve: boolean, reason = "") => {
+      if (!agent) return undefined;
+      const out = await decideRequest(agent, id, approve, reason, location.origin);
+      const t = threadsRef.current.find((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === id));
+      if (t) update(t.id, (x) => decide(x, id, approve ? "approved" : "rejected", Date.now()));
+      await refreshInbox();
+      return out;
+    },
+    [agent, update, refreshInbox],
+  );
+
+  return { agents, setAgents, threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.
-export function openApprovals(t?: Thread): { confirmationId: string; argsHash?: string }[] {
-  const out: { confirmationId: string; argsHash?: string }[] = [];
+export function openApprovals(t?: Thread): { confirmationId: string; argsHash?: string; mayApprove: boolean }[] {
+  const out: { confirmationId: string; argsHash?: string; mayApprove: boolean }[] = [];
   for (const i of t?.items ?? []) {
-    if (i.kind === "approval" && !i.decision) out.push({ confirmationId: i.confirmationId, argsHash: i.approval?.argsHash });
+    if (i.kind === "approval" && !i.decision) out.push({ confirmationId: i.confirmationId, argsHash: i.approval?.argsHash, mayApprove: cardView(i.messages).mayApprove });
   }
   return out;
 }

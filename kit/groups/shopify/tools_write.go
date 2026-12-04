@@ -87,6 +87,18 @@ func unchanged(cs []StockChange) string {
 	return "Nothing to do: " + strings.Join(parts, "; ") + ". Do not ask for this change again."
 }
 
+// stockTitle is the plain line for a stock request.
+func stockTitle(verb string, cs []StockChange, add bool) string {
+	if len(cs) == 1 {
+		c := cs[0]
+		if add {
+			return fmt.Sprintf("%s: +%d %s", verb, c.To-c.From, c.Name)
+		}
+		return fmt.Sprintf("%s: %s to %d", verb, c.Name, c.To)
+	}
+	return fmt.Sprintf("%s for %d variants", verb, len(cs))
+}
+
 func stockDone(cs []StockChange) string {
 	parts := make([]string, len(cs))
 	for i, c := range cs {
@@ -128,6 +140,7 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 				reason = "count"
 			}
 			return approval.Prep[[]StockChange]{
+				Title:   stockTitle("Set Shopify stock", cs, false),
 				Summary: stockSummary(fmt.Sprintf("Set the Shopify stock (available, reason: %s):", reason), cs, false),
 				Args:    map[string]any{"changes": cs, "reason": reason},
 				Data:    cs,
@@ -162,7 +175,7 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 			if err != nil {
 				return early[[]StockChange](err)
 			}
-			return approval.Prep[[]StockChange]{Summary: stockSummary("Add received stock in Shopify:", cs, true), Args: map[string]any{"changes": cs}, Data: cs}, nil
+			return approval.Prep[[]StockChange]{Title: stockTitle("Add received stock", cs, true), Summary: stockSummary("Add received stock in Shopify:", cs, true), Args: map[string]any{"changes": cs}, Data: cs}, nil
 		},
 		Run: func(ctx agent.Context, _ addStockArgs, cs []StockChange) (any, error) {
 			if err := api.AddStock(ctx, cs); err != nil {
@@ -244,7 +257,7 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 			if p.Description != "" {
 				b.WriteString("\nDescription: " + p.Description)
 			}
-			return approval.Prep[string]{Summary: b.String(), Args: map[string]any{"product": p, "locationId": locID}, Data: locID}, nil
+			return approval.Prep[string]{Title: "New draft product: " + p.Title, Summary: b.String(), Args: map[string]any{"product": p, "locationId": locID}, Data: locID}, nil
 		},
 		Run: func(ctx agent.Context, p NewProduct, locID string) (any, error) {
 			c, err := api.CreateProduct(ctx, p, locID)
@@ -296,7 +309,7 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 				sum += fmt.Sprintf(" Its status changes from %s to ACTIVE.", strings.ToLower(p.Status))
 			}
 			d := pubData{Product: p, Channels: cs}
-			return approval.Prep[pubData]{Summary: sum, Args: d, Data: d}, nil
+			return approval.Prep[pubData]{Title: fmt.Sprintf("Publish %s to %s", p.Title, strings.Join(names, ", ")), Summary: sum, Args: d, Data: d}, nil
 		},
 		Run: func(ctx agent.Context, _ publishProductArgs, d pubData) (any, error) {
 			if err := api.PublishProduct(ctx, d.Product.ID, d.Channels); err != nil {
@@ -356,7 +369,11 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 				}
 			}
 			md := moData{Fields: values}
-			return approval.Prep[moData]{Summary: b.String(), Args: map[string]any{"type": a.Type, "handle": a.Handle, "fields": values}, Data: md}, nil
+			name := values["name"]
+			if name == "" {
+				name = a.Handle
+			}
+			return approval.Prep[moData]{Title: fmt.Sprintf("New draft %s: %s", strings.ToLower(d.Name), name), Summary: b.String(), Args: map[string]any{"type": a.Type, "handle": a.Handle, "fields": values}, Data: md}, nil
 		},
 		Run: func(ctx agent.Context, a createMetaobjectArgs, md moData) (any, error) {
 			m, err := api.CreateMetaobject(ctx, a.Type, a.Handle, md.Fields)
@@ -387,7 +404,7 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 			if m.Status == "ACTIVE" {
 				return approval.Prep[Metaobject]{Early: fmt.Sprintf("Nothing to do: %s is already active.", m.DisplayName)}, nil
 			}
-			return approval.Prep[Metaobject]{Summary: fmt.Sprintf("Publish the %s %q (%s). The website shows it.", m.Type, m.DisplayName, m.Handle), Args: m, Data: m}, nil
+			return approval.Prep[Metaobject]{Title: fmt.Sprintf("Publish the %s %s on the website", m.Type, m.DisplayName), Summary: fmt.Sprintf("Publish the %s %q (%s). The website shows it.", m.Type, m.DisplayName, m.Handle), Args: m, Data: m}, nil
 		},
 		Run: func(ctx agent.Context, _ idArgs, m Metaobject) (any, error) {
 			if err := api.PublishMetaobject(ctx, m.ID); err != nil {

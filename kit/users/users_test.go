@@ -98,3 +98,36 @@ func TestRulesCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAnApproveRuleSaysWhoMayApprove(t *testing.T) {
+	r := Rules{Roles: []string{"admin", "owner", "brewer"},
+		Tools:   map[string][]string{"put_beer": {"owner", "brewer"}, "count": {"owner", "brewer"}, "group:shop": {"owner", "brewer"}},
+		Approve: map[string][]string{"put_beer": {"owner"}, "group:shop": {"owner"}}}
+	if err := r.Check(); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		role, tool, group string
+		want              bool
+	}{
+		{"brewer", "put_beer", "", false},
+		{"owner", "put_beer", "", true},
+		{"admin", "put_beer", "", true},
+		{"brewer", "count", "", true},
+		{"brewer", "set_stock", "shop", false},
+		{"owner", "set_stock", "shop", true},
+		{"", "count", "", false},
+	} {
+		if got := r.MayApprove(c.role, c.tool, c.group); got != c.want {
+			t.Errorf("%s may approve %s: %v, want %v", c.role, c.tool, got, c.want)
+		}
+	}
+	if got := r.Approvers("put_beer", ""); len(got) != 1 || got[0] != "owner" {
+		t.Fatal(got)
+	}
+	bad := r
+	bad.Approve = map[string][]string{"x": {"chef"}}
+	if err := bad.Check(); err == nil {
+		t.Fatal("an approve rule with an unknown role must fail")
+	}
+}
