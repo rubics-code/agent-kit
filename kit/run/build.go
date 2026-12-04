@@ -340,7 +340,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		Model:                m,
 		InstructionProvider:  func(agent.ReadonlyContext) (string, error) { return brief, nil },
 		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{tokens.StablePrefix(tokens.DateAndMemory(cfg.Now, memText))},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{approval.CleanHistory(), tokens.StablePrefix(tokens.DateAndMemory(cfg.Now, memText))},
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{approval.FalseClaimCheck()},
 		BeforeToolCallbacks:  beforeTool,
 	})

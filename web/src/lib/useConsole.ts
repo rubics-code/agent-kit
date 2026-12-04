@@ -98,11 +98,24 @@ export function useConsole() {
         if (!route.threadId) location.hash = `#/t/${id}`;
         setDraftId(newId());
       }
-      const pending = threadsRef.current.find((x) => x.id === id)?.pendingTaskId;
-      void run(target, id, [{ text }], pending);
+      const before = threadsRef.current.find((x) => x.id === id);
+      const open = openApprovals(before);
+      void (async () => {
+        let pending = before?.pendingTaskId;
+        // A request that waits for approval holds the task, and the agent
+        // drops a text that arrives with it. So a new message first rejects
+        // each open request, then goes on its own.
+        if (open.length > 0 && pending) {
+          const now2 = Date.now();
+          update(id, (x) => open.reduce((acc, o) => decide(acc, o.confirmationId, "rejected", now2), x));
+          await run(target, id, open.map((o) => rejection(o.confirmationId, o.argsHash)), pending);
+          pending = threadsRef.current.find((x) => x.id === id)?.pendingTaskId;
+        }
+        await run(target, id, [{ text }], pending);
+      })();
       return id;
     },
-    [agent, threadId, route.threadId, run],
+    [agent, threadId, route.threadId, run, update],
   );
 
   const action = useCallback(
@@ -197,4 +210,22 @@ export function useConsole() {
 
   const busyThread = Object.entries(busy).find(([, v]) => v)?.[0];
   return { agents, setAgents, threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy };
+}
+
+// openApprovals gives the requests in a thread that wait for an answer.
+export function openApprovals(t?: Thread): { confirmationId: string; argsHash?: string }[] {
+  const out: { confirmationId: string; argsHash?: string }[] = [];
+  for (const i of t?.items ?? []) {
+    if (i.kind === "approval" && !i.decision) out.push({ confirmationId: i.confirmationId, argsHash: i.approval?.argsHash });
+  }
+  return out;
+}
+
+// rejection is the answer that rejects one request, because the person sent a
+// new message instead.
+export function rejection(confirmationId: string, argsHash?: string): Part {
+  return {
+    data: { id: confirmationId, name: "adk_request_confirmation", response: { confirmed: false, payload: { argsHash, reason: "the person sent a new message instead" } } },
+    metadata: { adk_type: "function_response" },
+  };
 }

@@ -197,3 +197,24 @@ func TestDoesNotWriteWhenThePersonRejects(t *testing.T) {
 		t.Fatal(ops(f))
 	}
 }
+
+func TestAnswersNothingToDoForAStockThatIsAlreadyRight(t *testing.T) {
+	f := fakes.NewShopify(t)
+	evs := writer(t, f, SetStockTool, map[string]any{"lines": []any{map[string]any{"sku": "OAS-375", "location": "Taproom", "quantity": 48}}}).Say("48")
+	if len(kittest.Confirmations(evs)) != 0 || !strings.Contains(kittest.AllText(evs), "Nothing to do: Oasis - Can 375 mL (OAS-375) at Taproom is already 48") {
+		t.Fatal(kittest.AllText(evs))
+	}
+}
+
+func TestDoesNotMakeABeerCardOrAProductThatIsThere(t *testing.T) {
+	f := fakes.NewShopify(t)
+	evs := writer(t, f, CreateMetaobjectTool, map[string]any{"type": "beer", "handle": "oasis", "fields": map[string]any{"name": "Oasis"}}).Say("x")
+	if len(kittest.Confirmations(evs)) != 0 || !strings.Contains(kittest.AllText(evs), "Already there: the beer") || !strings.Contains(kittest.AllText(evs), "Go on to the next step") {
+		t.Fatal(kittest.AllText(evs))
+	}
+	evs = writer(t, f, CreateProductTool, map[string]any{"title": "oasis", "optionName": "Pour", "trackStock": false,
+		"variants": []any{map[string]any{"option": "Pint", "price": "12.00"}}}).Say("x")
+	if len(kittest.Confirmations(evs)) != 0 || !strings.Contains(kittest.AllText(evs), "Already there: the product") || len(ops(f)) != 0 {
+		t.Fatal(kittest.AllText(evs))
+	}
+}
