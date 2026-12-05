@@ -119,6 +119,14 @@ The `kit/threads` plugin records each conversation (owner, title, pin, last chan
 
 The console loads the list every 20 seconds, and loads a thread's history when another device or a decision in Approvals changed it.
 
+## Channels
+
+A channel is a team's shared conversation with the agent. Its session belongs to `channel:<id>`, and each message runs with the **speaker** (`inbox.WithSpeaker`): the role filter, the tool guard and the requests use the person who wrote it. Each message starts with `From <email> (<role>): `, so the model knows who speaks; the history shows the author.
+
+- `POST /kit/channels` `{"title", "members"}`; `POST /kit/channels/{id}/messages` `{"text"}` (one run at a time for each channel; the answer is the history); `POST /kit/channels/{id}/members` `{"email"}` (a user of the agent only); `DELETE /kit/channels/{id}/members/{email}` (the last member stays).
+- `GET /kit/threads` lists the channels that the person is a member of, with the members. Only a member reads a channel.
+- A request in a channel is decided in Approvals; the tool runs in the channel's session as the person who asked.
+
 ## Auth
 
 On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.

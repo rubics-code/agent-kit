@@ -6,6 +6,7 @@ package threads
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,8 +14,23 @@ import (
 	"gorm.io/gorm"
 )
 
-// Kinds of conversation. A channel (shared) comes in a later step.
-const Chat = "chat"
+// Kinds of conversation.
+const (
+	Chat    = "chat"    // one person's conversation with the agent
+	Channel = "channel" // a team's shared conversation, with members
+)
+
+// ChannelUser is the session owner of a channel: no person owns it.
+func ChannelUser(id string) string { return "channel:" + id }
+
+type member struct {
+	ChannelID string `gorm:"primaryKey"`
+	Email     string `gorm:"primaryKey"`
+	AddedBy   string
+	AddedAt   time.Time `gorm:"autoCreateTime:false"`
+}
+
+func (member) TableName() string { return "kit_channel_members" }
 
 // ErrNotFound is the error for a thread that is not the person's.
 var ErrNotFound = errors.New("there is no such thread")
@@ -39,6 +55,7 @@ type Thread struct {
 	Kind      string    `json:"kind"`
 	Title     string    `json:"title"`
 	Pinned    bool      `json:"pinned"`
+	Members   []string  `json:"members,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -54,7 +71,7 @@ type Store struct {
 }
 
 func New(db *gorm.DB) (*Store, error) {
-	if err := db.AutoMigrate(&row{}); err != nil {
+	if err := db.AutoMigrate(&row{}, &member{}); err != nil {
 		return nil, err
 	}
 	return &Store{db: db, now: func() time.Time { return time.Now().UTC() }}, nil
@@ -89,12 +106,21 @@ func (s *Store) Touch(ctx context.Context, app, user, id, text string) error {
 	return s.db.WithContext(ctx).Model(&row{}).Where("user_id = ? AND id = ?", user, id).Update("updated_at", now).Error
 }
 
-// List gives a person's threads, pinned first, then the newest. With user
-// "", it gives every thread (a laptop, where each session has its own user).
+// List gives a person's chats and the channels that they are a member of,
+// pinned first, then the newest. With user "", it gives every thread (a
+// laptop, where each session has its own user).
 func (s *Store) List(ctx context.Context, user string) ([]Thread, error) {
 	q := s.db.WithContext(ctx).Order("pinned DESC").Order("updated_at DESC").Limit(500)
 	if user != "" {
-		q = q.Where("user_id = ?", user)
+		var ids []string
+		if err := s.db.WithContext(ctx).Model(&member{}).Where("email = ?", user).Pluck("channel_id", &ids).Error; err != nil {
+			return nil, err
+		}
+		owners := []string{user}
+		for _, id := range ids {
+			owners = append(owners, ChannelUser(id))
+		}
+		q = q.Where("user_id IN ?", owners)
 	}
 	var rows []row
 	if err := q.Find(&rows).Error; err != nil {
@@ -103,22 +129,97 @@ func (s *Store) List(ctx context.Context, user string) ([]Thread, error) {
 	out := make([]Thread, len(rows))
 	for i, r := range rows {
 		out[i] = r.thread()
+		if r.Kind == Channel {
+			out[i].Members, _ = s.Members(ctx, r.ID)
+		}
 	}
 	return out, nil
 }
 
-// Get gives one thread of a person. With user "", any user's thread.
+// Get gives one thread that a person may see: their own chat, or a channel
+// that they are a member of. With user "", any thread.
 func (s *Store) Get(ctx context.Context, user, id string) (Thread, error) {
-	q := s.db.WithContext(ctx).Where("id = ?", id)
-	if user != "" {
-		q = q.Where("user_id = ?", user)
-	}
 	var r row
-	err := q.First(&r).Error
+	err := s.db.WithContext(ctx).Where("id = ? AND (user_id = ? OR user_id = ?)", id, user, ChannelUser(id)).First(&r).Error
+	if user == "" {
+		err = s.db.WithContext(ctx).Where("id = ?", id).First(&r).Error
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Thread{}, ErrNotFound
 	}
-	return r.thread(), err
+	if err != nil {
+		return Thread{}, err
+	}
+	t := r.thread()
+	if r.Kind == Channel {
+		if t.Members, err = s.Members(ctx, id); err != nil {
+			return Thread{}, err
+		}
+		if user != "" && !slices.Contains(t.Members, user) {
+			return Thread{}, ErrNotFound
+		}
+	}
+	return t, nil
+}
+
+// CreateChannel makes a channel with its first members. The person who
+// makes it is a member.
+func (s *Store) CreateChannel(ctx context.Context, app, id, title, by string, members []string) (Thread, error) {
+	title = TitleFrom(title)
+	if title == "" {
+		return Thread{}, errors.New("a channel needs a name")
+	}
+	now := s.now()
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&row{UserID: ChannelUser(id), ID: id, App: app, Kind: Channel, Title: title, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+			return err
+		}
+		seen := map[string]bool{}
+		for _, m := range append([]string{by}, members...) {
+			m = strings.ToLower(strings.TrimSpace(m))
+			if m == "" || seen[m] {
+				continue
+			}
+			seen[m] = true
+			if err := tx.Create(&member{ChannelID: id, Email: m, AddedBy: by, AddedAt: now}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Thread{}, err
+	}
+	return s.Get(ctx, "", id)
+}
+
+// Members gives the emails of a channel's members.
+func (s *Store) Members(ctx context.Context, id string) ([]string, error) {
+	out := []string{}
+	err := s.db.WithContext(ctx).Model(&member{}).Where("channel_id = ?", id).Order("email").Pluck("email", &out).Error
+	return out, err
+}
+
+// AddMember adds a person to a channel. Adding a member twice changes nothing.
+func (s *Store) AddMember(ctx context.Context, id, email, by string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" {
+		return errors.New("give an email")
+	}
+	m := member{ChannelID: id, Email: email, AddedBy: by, AddedAt: s.now()}
+	return s.db.WithContext(ctx).Where(member{ChannelID: id, Email: email}).FirstOrCreate(&m).Error
+}
+
+// RemoveMember takes a person out of a channel. The last member stays.
+func (s *Store) RemoveMember(ctx context.Context, id, email string) error {
+	ms, err := s.Members(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(ms) <= 1 {
+		return errors.New("a channel keeps at least one member")
+	}
+	return s.db.WithContext(ctx).Where("channel_id = ? AND email = ?", id, strings.ToLower(strings.TrimSpace(email))).Delete(&member{}).Error
 }
 
 // Change is a rename or a pin. A nil field stays as it is.
@@ -127,7 +228,8 @@ type Change struct {
 	Pinned *bool   `json:"pinned,omitempty"`
 }
 
-// Update changes a person's thread.
+// Update changes a thread that the person may see. A channel's name and pin
+// are the same for each member.
 func (s *Store) Update(ctx context.Context, user, id string, c Change) (Thread, error) {
 	t, err := s.Get(ctx, user, id)
 	if err != nil {

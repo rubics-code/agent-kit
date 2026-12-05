@@ -43,7 +43,7 @@ func (s *Store) Recorder() (*plugin.Plugin, error) {
 			}
 			by, ok := DeciderFrom(ic)
 			if !ok {
-				by = ic.Session().UserID()
+				by = Speaker(ic, ic.Session().UserID())
 			}
 			for _, p := range c.Parts {
 				fr := p.FunctionResponse
@@ -82,7 +82,8 @@ func (s *Store) record(ic agent.InvocationContext, fc *genai.FunctionCall) {
 		callID = orig.ID
 	}
 	sess := ic.Session()
-	q := Request{ID: fc.ID, CallID: callID, App: sess.AppName(), AskedBy: sess.UserID(), SessionID: sess.ID(), Tool: tc.Payload.Tool,
+	asker := Speaker(ic, sess.UserID())
+	q := Request{ID: fc.ID, CallID: callID, App: sess.AppName(), AskedBy: asker, SessionUser: sess.UserID(), SessionID: sess.ID(), Tool: tc.Payload.Tool,
 		Title: tc.Payload.Title, Summary: tc.Payload.Summary, ArgsHash: tc.Payload.ArgsHash, Args: tc.Payload.Args}
 	if err := s.Add(ic, q); err != nil {
 		slog.Warn("inbox: the request was not kept", "err", err)

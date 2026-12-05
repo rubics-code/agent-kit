@@ -123,7 +123,9 @@ func (a *Agent) decide(ctx context.Context, q inbox.Request, approve bool, who, 
 		ID: q.ID, Name: toolconfirmation.FunctionCallName, Response: map[string]any{"confirmed": approve, "payload": payload},
 	}}}}
 	var reply strings.Builder
-	for ev, err := range a.Runner.Run(inbox.WithDecider(ctx, who), q.AskedBy, q.SessionID, msg, agent.RunConfig{}) {
+	// The tool runs as the person who asked, in the session of the request.
+	run := inbox.WithSpeaker(inbox.WithDecider(ctx, who), q.AskedBy)
+	for ev, err := range a.Runner.Run(run, q.RunUser(), q.SessionID, msg, agent.RunConfig{}) {
 		if err != nil {
 			return reply.String(), err
 		}

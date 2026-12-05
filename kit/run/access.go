@@ -16,6 +16,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/access"
 	"github.com/rubics-code/agent-kit/kit/credentials"
+	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/policy"
 	"github.com/rubics-code/agent-kit/kit/tokens"
 	"github.com/rubics-code/agent-kit/kit/users"
@@ -150,7 +151,7 @@ func (b *byRole) Name() string { return "kit_role_tools" }
 
 func (b *byRole) Tools(ctx agent.ReadonlyContext) ([]tool.Tool, error) {
 	var out []tool.Tool
-	for _, ts := range b.sets[b.access.role(ctx, ctx.UserID())] {
+	for _, ts := range b.sets[b.access.role(ctx, inbox.Speaker(ctx, ctx.UserID()))] {
 		tl, err := ts.Tools(ctx)
 		if err != nil {
 			return nil, err
@@ -163,8 +164,9 @@ func (b *byRole) Tools(ctx agent.ReadonlyContext) ([]tool.Tool, error) {
 // guard refuses a call to a tool that the caller's role may not use, also
 // when the model names a tool that it did not get.
 func (t *teamAccess) guard(ctx agent.Context, tl tool.Tool, _ map[string]any) (map[string]any, error) {
-	if role := t.role(ctx, ctx.UserID()); !t.allows(role, tl.Name()) {
-		return map[string]any{"error": fmt.Sprintf("Not done: the role of %s may not use %s.", ctx.UserID(), tl.Name())}, nil
+	who := inbox.Speaker(ctx, ctx.UserID())
+	if role := t.role(ctx, who); !t.allows(role, tl.Name()) {
+		return map[string]any{"error": fmt.Sprintf("Not done: the role of %s may not use %s.", who, tl.Name())}, nil
 	}
 	return nil, nil
 }
