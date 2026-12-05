@@ -7,7 +7,7 @@ import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } 
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
 import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
 import { fetchInfo, type Info } from "./people";
-import { fetchHistory, fetchThreads, merge, patchThread, stale } from "./serverThreads";
+import { addMember, createChannel, fetchHistory, fetchThreads, merge, patchThread, postToChannel, stale } from "./serverThreads";
 
 export type Route = { name: "thread" | "dashboard" | "connect" | "approvals" | "people"; threadId?: string };
 
@@ -102,13 +102,35 @@ export function useConsole() {
       setThreads((list) => {
         const t = list.find((x) => x.id === id) ?? newThread(id, target.id, now);
         const rest = list.filter((x) => x.id !== id);
-        return [...rest, addUser(t, text, now, opts.voice)];
+        const added = addUser(t, text, now, opts.voice);
+        if (t.kind === "channel" && info.user) {
+          const last = added.items.at(-1);
+          if (last && last.kind === "user") last.author = info.user;
+        }
+        return [...rest, added];
       });
       if (!opts.to) {
         if (!route.threadId) location.hash = `#/t/${id}`;
         setDraftId(newId());
       }
       const before = threadsRef.current.find((x) => x.id === id);
+      // A channel: the agent answers in the channel's own session, with the
+      // writer's role. The answer is the channel's history.
+      if (before?.kind === "channel" && !opts.to) {
+        void (async () => {
+          setBusy((b) => ({ ...b, [id]: true }));
+          try {
+            const items = await postToChannel(target, id, text, location.origin);
+            update(id, (t) => ({ ...t, items, updatedAt: Date.now() }));
+          } catch (e) {
+            update(id, (t) => addError(t, e instanceof Error ? e.message : String(e), Date.now()));
+          } finally {
+            setBusy((b) => ({ ...b, [id]: false }));
+            setDashTick((n) => n + 1);
+          }
+        })();
+        return id;
+      }
       const all = openApprovals(before);
       // A request that this person may approve is withdrawn by a new
       // message. A request that waits for another person stays open in
@@ -130,7 +152,7 @@ export function useConsole() {
       })();
       return id;
     },
-    [agent, threadId, route.threadId, run, update],
+    [agent, threadId, route.threadId, run, update, info.user],
   );
 
   const action = useCallback(
@@ -153,6 +175,14 @@ export function useConsole() {
       const t = threadsRef.current.find((x) => x.id === threadId);
       const item = t?.items.find((i) => i.kind === "approval" && i.confirmationId === confirmationId);
       if (!agent || !t || !item || item.kind !== "approval") return;
+      if (t.kind === "channel") {
+        // A channel's request is decided in the inbox, as the person who clicks.
+        void decideRequest(agent, confirmationId, approve, "", location.origin)
+          .then(() => fetchHistory(agent, t.id, location.origin))
+          .then((items) => update(t.id, (x) => ({ ...x, items, updatedAt: Date.now() })))
+          .catch((e: unknown) => update(t.id, (x) => addError(x, e instanceof Error ? e.message : String(e), Date.now())));
+        return;
+      }
       update(t.id, (x) => decide(x, confirmationId, approve ? "approved" : "rejected", Date.now()));
       const part: Part = {
         data: { id: confirmationId, name: "adk_request_confirmation", response: { confirmed: approve, payload: { argsHash: item.approval?.argsHash } } },
@@ -281,6 +311,39 @@ export function useConsole() {
       .catch(() => {});
   }, [agent, needsHistory, current, update]);
 
+  // An open channel shows the other members' messages: its history loads
+  // again every 5 seconds.
+  const channelOpen = current?.kind === "channel" && route.name === "thread" ? current.id : undefined;
+  useEffect(() => {
+    if (!agent || !channelOpen) return;
+    const t = setInterval(() => {
+      if (busy[channelOpen]) return;
+      fetchHistory(agent, channelOpen, location.origin)
+        .then((items) => update(channelOpen, (x) => (items.length !== x.items.length ? { ...x, items, updatedAt: Date.now() } : x)))
+        .catch(() => {});
+    }, 5_000);
+    return () => clearInterval(t);
+  }, [agent, channelOpen, busy, update]);
+
+  const newChannel = useCallback(
+    async (title: string, members: string[]) => {
+      if (!agent) return;
+      const s = await createChannel(agent, title, members, location.origin);
+      setThreads((list) => merge(list, [s], agent.id));
+      location.hash = `#/t/${s.id}`;
+    },
+    [agent],
+  );
+
+  const addToChannel = useCallback(
+    async (id: string, email: string) => {
+      if (!agent) return;
+      const s = await addMember(agent, id, email, location.origin);
+      update(id, (t) => ({ ...t, members: s.members }));
+    },
+    [agent, update],
+  );
+
   const renameThread = useCallback(
     async (id: string, title: string) => {
       if (!agent) return;
@@ -313,7 +376,7 @@ export function useConsole() {
     [agent, update, refreshInbox],
   );
 
-  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread };
+  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, newChannel, addToChannel };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.

@@ -274,3 +274,5 @@ a:hover { color: #f7a9b0; }
 .rename { display: flex; gap: 6px; align-items: center; }
 .rename input { flex: 1; min-width: 0; background: var(--raised); color: var(--text); border: 1px solid var(--line-field); border-radius: 8px; height: 34px; padding: 0 10px; font: inherit; font-size: 16px; }
 @media (max-width: 640px) { .thread-actions .btn { padding: 0 10px; } }
+.new-channel { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 6px; }
+.new-channel input { flex: 1 1 120px; min-width: 0; background: var(--raised); color: var(--text); border: 1px solid var(--line-field); border-radius: 8px; height: 34px; padding: 0 8px; font: inherit; font-size: 16px; }

@@ -36,6 +36,7 @@ export function App() {
         onAgent={c.selectAgent}
         onThread={(id) => (location.hash = `#/t/${id}`)}
         onNewThread={c.newThread}
+        onNewChannel={(title) => c.newChannel(title, [])}
       />
       <button type="button" className="scrim" aria-label="Close the sidebar" onClick={() => setNavOpen(false)} />
       {c.route.name === "thread" && c.agent && (
@@ -44,7 +45,15 @@ export function App() {
           thread={c.thread}
           busy={c.busy}
           onMenu={() => setNavOpen(true)}
-          actions={{ send: (t, voice) => void c.send(t, { voice }), action: c.action, decide: c.decideDirect, addToDashboard: c.addToDashboard }}
+          actions={{
+            send: (t, voice) => void c.send(t, { voice }), action: c.action, decide: c.decideDirect, addToDashboard: c.addToDashboard,
+            me: c.info.user,
+            view: (id) => {
+              const r = c.inbox?.requests.find((x) => x.id === id);
+              return r ? { mayApprove: r.mayApprove, waitsFor: r.waitsFor, mine: r.mine } : undefined;
+            },
+            addMember: c.thread?.kind === "channel" ? (email) => c.addToChannel(c.thread!.id, email) : undefined,
+          }}
           onRename={c.thread ? (title) => c.renameThread(c.thread!.id, title) : undefined}
           onPin={c.thread ? (p) => c.pinThread(c.thread!.id, p) : undefined}
         />

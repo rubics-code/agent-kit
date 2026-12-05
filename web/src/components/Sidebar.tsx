@@ -1,10 +1,11 @@
+import { useState } from "react";
 import type { Agent } from "../lib/storage";
 import type { Thread } from "../lib/thread";
 import type { Info } from "../lib/people";
 import { agentColor, ago, initial } from "../lib/look";
 import { IconBoard, IconLogo, IconPlus, IconShield } from "./icons";
 
-export function Sidebar({ agents, threads, agentId, threadId, route, busyThread, dashboardMeta, now, waiting = 0, waitingThreads, info, onAgent, onThread, onNewThread }: {
+export function Sidebar({ agents, threads, agentId, threadId, route, busyThread, dashboardMeta, now, waiting = 0, waitingThreads, info, onAgent, onThread, onNewThread, onNewChannel }: {
   agents: Agent[];
   threads: Thread[];
   agentId?: string;
@@ -19,11 +20,17 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
   onAgent: (id: string) => void;
   onThread: (id: string) => void;
   onNewThread: () => void;
+  onNewChannel?: (title: string) => Promise<void>;
 }) {
   const agent = agents.find((a) => a.id === agentId);
   const all = threads.filter((t) => t.agentId === agentId).sort((a, b) => Math.max(b.updatedAt, b.serverAt ?? 0) - Math.max(a.updatedAt, a.serverAt ?? 0));
-  const pinned = all.filter((t) => t.pinned);
-  const mine = all.filter((t) => !t.pinned);
+  const channels = all.filter((t) => t.kind === "channel");
+  const chats = all.filter((t) => t.kind !== "channel");
+  const pinned = chats.filter((t) => t.pinned);
+  const mine = chats.filter((t) => !t.pinned);
+  const [making, setMaking] = useState(false);
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string>();
   const single = info?.console?.singleAgent === true;
   return (
     <aside className="sidebar">
@@ -66,11 +73,44 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
         ))}
       </nav>}
 
-      {agent && (
-        <nav aria-label={`Threads with ${agent.name}`} className="stack" style={{ gap: 2, minHeight: 0 }}>
+      {agent && onNewChannel && (
+        <nav aria-label="Channels" className="stack" style={{ gap: 2 }}>
           <div className="side-label">
-            <span>{single ? "Threads" : `Threads · ${agent.name}`}</span>
-            <button type="button" className="icon-btn" aria-label="New thread" onClick={onNewThread}><IconPlus /></button>
+            <span>Channels</span>
+            <button type="button" className="icon-btn" aria-label="New channel" onClick={() => { setMaking(!making); setErr(undefined); }}><IconPlus /></button>
+          </div>
+          {making && (
+            <form className="new-channel" onSubmit={(e) => {
+              e.preventDefault();
+              const n = name.trim();
+              if (!n) return;
+              onNewChannel(n).then(() => { setMaking(false); setName(""); }, (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+            }}>
+              <label htmlFor="channel-name" className="sr-only">Channel name</label>
+              <input id="channel-name" placeholder="new-beers" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+              <button type="submit" className="btn primary">Make</button>
+              {err && <div className="error-line">{err}</div>}
+            </form>
+          )}
+          {channels.length === 0 && !making && <div className="empty-note">No channels yet.</div>}
+          {channels.map((t) => (
+            <button key={t.id} type="button" className="row-btn thread-row" aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
+              <span className="stack" style={{ flex: 1, gap: 2 }}>
+                <span className="meta" style={{ color: "var(--text)", fontSize: 13 }}># {t.title}</span>
+                <span className="meta" style={{ color: "var(--faint)" }}>{t.members?.length ?? 0} member{(t.members?.length ?? 0) === 1 ? "" : "s"} · {ago(Math.max(t.updatedAt, t.serverAt ?? 0), now)}</span>
+              </span>
+              {waitingThreads?.has(t.id) && <span className="wait-dot" aria-label="A request waits for you" />}
+              {t.id === busyThread && <span className="live-tag">LIVE</span>}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {agent && (
+        <nav aria-label={`Chats with ${agent.name}`} className="stack" style={{ gap: 2, minHeight: 0 }}>
+          <div className="side-label">
+            <span>{single ? "Chats" : `Chats · ${agent.name}`}</span>
+            <button type="button" className="icon-btn" aria-label="New chat" onClick={onNewThread}><IconPlus /></button>
           </div>
           {pinned.length > 0 && <div className="side-label">Pinned</div>}
           {pinned.map((t) => (
@@ -82,7 +122,7 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
             </button>
           ))}
           {pinned.length > 0 && mine.length > 0 && <div className="side-label">Recent</div>}
-          {mine.length === 0 && pinned.length === 0 && <div className="empty-note">No threads yet.</div>}
+          {mine.length === 0 && pinned.length === 0 && <div className="empty-note">No chats yet.</div>}
           {mine.map((t) => (
             <button key={t.id} type="button" className="row-btn thread-row" aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
               <span className="stack" style={{ flex: 1, gap: 2 }}>
