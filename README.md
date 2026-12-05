@@ -109,6 +109,16 @@ A tool that makes a password or a key gives it to the secret sink, or to the sec
 
 A tool with no `Approve` entry works as before: the person who asks approves.
 
+## Threads on the server
+
+The `kit/threads` plugin records each conversation (owner, title, pin, last change) in `kit_threads`. The history stays in the agent's session.
+
+- `GET /kit/threads`: the signed-in person's threads, pinned first.
+- `PATCH /kit/threads/{id}` with `{"title"}` or `{"pinned"}`.
+- `GET /kit/threads/{id}/messages`: the history as console items (text, tool chips, approvals and their decisions).
+
+The console loads the list every 20 seconds, and loads a thread's history when another device or a decision in Approvals changed it.
+
 ## Auth
 
 On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
