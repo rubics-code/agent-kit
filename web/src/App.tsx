@@ -45,6 +45,8 @@ export function App() {
           busy={c.busy}
           onMenu={() => setNavOpen(true)}
           actions={{ send: (t, voice) => void c.send(t, { voice }), action: c.action, decide: c.decideDirect, addToDashboard: c.addToDashboard }}
+          onRename={c.thread ? (title) => c.renameThread(c.thread!.id, title) : undefined}
+          onPin={c.thread ? (p) => c.pinThread(c.thread!.id, p) : undefined}
         />
       )}
       {c.route.name === "thread" && !c.agent && (

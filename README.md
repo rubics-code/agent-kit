@@ -8,7 +8,7 @@ Until 1.0, a minor version can break the interface.
 
 ## Layout
 
-- `kit/`: the Kit packages. `identity` (who calls, and their scopes), `access` (the scope check for each tool call), `audit` (the record of each tool call), `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
+- `kit/`: the Kit packages. `identity` (who calls, and their scopes), `scopes` (the scope check for each tool call), `access` (the Cloudflare Access sign-in), `users` (the users and roles of a team), `audit` (the record of each tool call), `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
 - `kit/groups`: the tool groups.
 - `cmd/devagent`: the dev agent. It serves A2A, the ADK REST API, the Kit endpoints and the console.
 - `web/`: the Agent Console, a React and Vite client that renders A2UI. The Go binary serves the built console with `go:embed`. This is the only TypeScript in the repo.
@@ -111,10 +111,19 @@ A tool that makes a password or a key gives it to the secret sink, or to the sec
 - When the tool runs, the scope guard checks again that the approver's role may approve it, and that the asker's role may use it. Each refusal goes to the audit log.
 
 A tool with no `Approve` entry works as before: the person who asks approves. Without `run.Config.Access`, only the person who asked (or the local operator) may decide a request.
+## Threads on the server
+
+The `kit/threads` plugin records each conversation (owner, title, pin, last change) in `kit_threads`. The history stays in the agent's session.
+
+- `GET /kit/threads`: the signed-in person's threads, pinned first.
+- `PATCH /kit/threads/{id}` with `{"title"}` or `{"pinned"}`.
+- `GET /kit/threads/{id}/messages`: the history as console items (text, tool chips, approvals and their decisions).
+
+The console loads the list every 20 seconds, and loads a thread's history when another device or a decision in Approvals changed it.
 
 ## Auth and access
 
-Each request has a principal: the caller's id, roles and scopes (`kit/identity`). Each tool needs scopes, and the Kit checks them before each tool call (`kit/access`). The rule: an agent never has more permission than the user who asks.
+Each request has a principal: the caller's id, roles and scopes (`kit/identity`). Each tool needs scopes, and the Kit checks them before each tool call (`kit/scopes`). The rule: an agent never has more permission than the user who asks.
 
 **On a loopback address**, the caller is the local operator, who holds every scope. The agent refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
 

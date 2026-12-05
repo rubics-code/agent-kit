@@ -1,0 +1,22 @@
+import { describe, expect, it } from "vitest";
+import { merge, stale } from "./serverThreads";
+import type { Thread } from "./thread";
+
+describe("server threads", () => {
+  const local: Thread = { id: "a", agentId: "x", title: "Old title", items: [{ kind: "user", id: "u", text: "hi", at: 1 }], updatedAt: 10_000 };
+
+  it("adds a thread from another device and takes the server's title and pin", () => {
+    const out = merge([local], [
+      { id: "a", kind: "chat", title: "Plants", pinned: true, createdAt: "", updatedAt: new Date(10_000).toISOString() },
+      { id: "b", kind: "chat", title: "From the phone", pinned: false, createdAt: "", updatedAt: new Date(20_000).toISOString() },
+    ], "x");
+    expect(out.map((t) => [t.id, t.title, t.pinned])).toEqual([["a", "Plants", true], ["b", "From the phone", false]]);
+    expect(stale(out[0]!)).toBe(false);
+    expect(stale(out[1]!)).toBe(true);
+  });
+
+  it("finds a thread that changed on the server", () => {
+    expect(stale({ ...local, serverAt: 30_000 })).toBe(true);
+    expect(stale(local)).toBe(false);
+  });
+});

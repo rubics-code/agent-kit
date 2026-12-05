@@ -21,7 +21,9 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
   onNewThread: () => void;
 }) {
   const agent = agents.find((a) => a.id === agentId);
-  const mine = threads.filter((t) => t.agentId === agentId).sort((a, b) => b.updatedAt - a.updatedAt);
+  const all = threads.filter((t) => t.agentId === agentId).sort((a, b) => Math.max(b.updatedAt, b.serverAt ?? 0) - Math.max(a.updatedAt, a.serverAt ?? 0));
+  const pinned = all.filter((t) => t.pinned);
+  const mine = all.filter((t) => !t.pinned);
   const single = info?.console?.singleAgent === true;
   return (
     <aside className="sidebar">
@@ -70,12 +72,22 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
             <span>{single ? "Threads" : `Threads · ${agent.name}`}</span>
             <button type="button" className="icon-btn" aria-label="New thread" onClick={onNewThread}><IconPlus /></button>
           </div>
-          {mine.length === 0 && <div className="empty-note">No threads yet.</div>}
+          {pinned.length > 0 && <div className="side-label">Pinned</div>}
+          {pinned.map((t) => (
+            <button key={t.id} type="button" className="row-btn thread-row" aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
+              <span className="stack" style={{ flex: 1, gap: 2 }}>
+                <span className="meta" style={{ color: "var(--text)", fontSize: 13 }}>{t.title}</span>
+              </span>
+              {waitingThreads?.has(t.id) && <span className="wait-dot" aria-label="A request waits for you" />}
+            </button>
+          ))}
+          {pinned.length > 0 && mine.length > 0 && <div className="side-label">Recent</div>}
+          {mine.length === 0 && pinned.length === 0 && <div className="empty-note">No threads yet.</div>}
           {mine.map((t) => (
             <button key={t.id} type="button" className="row-btn thread-row" aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
               <span className="stack" style={{ flex: 1, gap: 2 }}>
                 <span className="meta" style={{ color: "var(--text)", fontSize: 13 }}>{t.title}</span>
-                <span className="meta" style={{ color: "var(--faint)" }}>{ago(t.updatedAt, now)}{waitingThreads?.has(t.id) ? " · waits for you" : ""}</span>
+                <span className="meta" style={{ color: "var(--faint)" }}>{ago(Math.max(t.updatedAt, t.serverAt ?? 0), now)}{waitingThreads?.has(t.id) ? " · waits for you" : ""}</span>
               </span>
               {waitingThreads?.has(t.id) && <span className="wait-dot" aria-label="A request waits for you" />}
               {t.id === busyThread && <span className="live-tag">LIVE</span>}
