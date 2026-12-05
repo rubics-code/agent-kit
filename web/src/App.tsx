@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Connect } from "./components/Connect";
 import { Dashboard } from "./components/Dashboard";
 import { Approvals } from "./components/Approvals";
+import { People } from "./components/People";
 import { ago } from "./lib/look";
 import { lastChange } from "./lib/dashboard";
 import { Sidebar } from "./components/Sidebar";
@@ -30,6 +31,7 @@ export function App() {
         dashboardMeta={dashboardMeta(c.cards, now)}
         now={now}
         waiting={c.inbox?.waiting ?? 0}
+        info={c.info}
         waitingThreads={new Set((c.inbox?.requests ?? []).filter((r) => r.state === "pending" && r.mayApprove).map((r) => r.threadId))}
         onAgent={c.selectAgent}
         onThread={(id) => (location.hash = `#/t/${id}`)}
@@ -48,9 +50,11 @@ export function App() {
       {c.route.name === "thread" && !c.agent && (
         <main className="main"><div className="blank">No agent is connected. Use “Connect an agent” in the sidebar.</div></main>
       )}
-      {c.route.name === "connect" && (
+      {c.route.name === "connect" && !c.single && (
         <Connect agents={c.agents} onConnect={c.connect} onRemove={c.removeAgent} onClose={() => history.back()} />
       )}
+      {c.route.name === "people" && c.agent && <People agent={c.agent} onMenu={() => setNavOpen(true)} />}
+      {c.route.name === "connect" && c.single && <main className="main"><div className="blank">This console is for {c.agent?.name ?? "one agent"} only.</div></main>}
       {c.route.name === "approvals" && (
         <Approvals inbox={c.inbox} error={c.inboxError} threads={c.threads} now={now} onDecide={c.decideInInbox} onMenu={() => setNavOpen(true)} />
       )}

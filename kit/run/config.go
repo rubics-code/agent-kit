@@ -105,6 +105,9 @@ type Config struct {
 
 	// Now replaces the clock, for tests.
 	Now func() time.Time
+	// SingleAgentConsole shows the console for this agent only: no agent
+	// list and no "Connect an agent". For an agent whose people use only it.
+	SingleAgentConsole bool
 	// ApprovalTTL is how long a request for approval waits before it
 	// expires. Default DefaultApprovalTTL (7 days).
 	ApprovalTTL time.Duration

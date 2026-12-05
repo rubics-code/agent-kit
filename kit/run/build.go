@@ -68,6 +68,7 @@ type Agent struct {
 	db      *gorm.DB
 	access  *teamAccess
 	inbox   *inbox.Store
+	writes  map[string]bool // the tools behind the approval gate
 	stderr  io.Writer
 }
 
@@ -286,7 +287,11 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 			}
 		}
 	}
+	a.writes = map[string]bool{}
 	for _, t := range tools {
+		if g, ok := t.(group.ApprovalTool); ok && g.RequiresApproval() {
+			a.writes[t.Name()] = true
+		}
 		a.Tools = append(a.Tools, t.Name())
 	}
 	a.Briefing = briefing.Assemble(system, asm, pol)
@@ -416,6 +421,9 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.HandleFunc("GET /kit/info", a.info)
 	mux.HandleFunc("GET /kit/approvals", a.listApprovals)
 	mux.HandleFunc("POST /kit/approvals/{id}", a.decideApproval)
+	mux.HandleFunc("GET /kit/people", a.people)
+	mux.HandleFunc("POST /kit/people", a.putPerson)
+	mux.HandleFunc("DELETE /kit/people/{email}", a.removePerson)
 	if cfg.Routes != nil {
 		if err := cfg.Routes(a.Kit, mux); err != nil {
 			return err

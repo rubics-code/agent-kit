@@ -1,9 +1,10 @@
 import type { Agent } from "../lib/storage";
 import type { Thread } from "../lib/thread";
+import type { Info } from "../lib/people";
 import { agentColor, ago, initial } from "../lib/look";
 import { IconBoard, IconLogo, IconPlus, IconShield } from "./icons";
 
-export function Sidebar({ agents, threads, agentId, threadId, route, busyThread, dashboardMeta, now, waiting = 0, waitingThreads, onAgent, onThread, onNewThread }: {
+export function Sidebar({ agents, threads, agentId, threadId, route, busyThread, dashboardMeta, now, waiting = 0, waitingThreads, info, onAgent, onThread, onNewThread }: {
   agents: Agent[];
   threads: Thread[];
   agentId?: string;
@@ -14,17 +15,19 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
   now: number;
   waiting?: number;
   waitingThreads?: Set<string>;
+  info?: Info;
   onAgent: (id: string) => void;
   onThread: (id: string) => void;
   onNewThread: () => void;
 }) {
   const agent = agents.find((a) => a.id === agentId);
   const mine = threads.filter((t) => t.agentId === agentId).sort((a, b) => b.updatedAt - a.updatedAt);
+  const single = info?.console?.singleAgent === true;
   return (
     <aside className="sidebar">
       <div className="brand">
         <span className="brand-mark" aria-hidden="true"><IconLogo /></span>
-        Agent Console
+        {single && agent ? agent.name : "Agent Console"}
       </div>
 
       <a href="#/dashboard" className="dash-link" aria-current={route === "dashboard" ? "page" : undefined}>
@@ -44,7 +47,7 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
         {waiting > 0 && <span className="count-badge" aria-label={`${waiting} requests wait for you`}>{waiting}</span>}
       </a>
 
-      <nav aria-label="Agents" className="stack" style={{ gap: 2 }}>
+      {!single && <nav aria-label="Agents" className="stack" style={{ gap: 2 }}>
         <div className="side-label">Agents</div>
         {agents.length === 0 && <div className="empty-note">No agent yet. Connect one below.</div>}
         {agents.map((a) => (
@@ -59,12 +62,12 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
             </span>
           </button>
         ))}
-      </nav>
+      </nav>}
 
       {agent && (
         <nav aria-label={`Threads with ${agent.name}`} className="stack" style={{ gap: 2, minHeight: 0 }}>
           <div className="side-label">
-            <span>Threads · {agent.name}</span>
+            <span>{single ? "Threads" : `Threads · ${agent.name}`}</span>
             <button type="button" className="icon-btn" aria-label="New thread" onClick={onNewThread}><IconPlus /></button>
           </div>
           {mine.length === 0 && <div className="empty-note">No threads yet.</div>}
@@ -82,7 +85,14 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
       )}
 
       <div className="side-foot">
-        <a href="#/connect" className="connect-link"><IconPlus /> Connect an agent</a>
+        {info?.admin && <a href="#/people" className="connect-link" aria-current={route === "people" ? "page" : undefined}>People</a>}
+        {!single && <a href="#/connect" className="connect-link"><IconPlus /> Connect an agent</a>}
+        {info?.user && (
+          <div className="side-user">
+            <span>{info.user}{info.role ? ` · ${info.role}` : ""}</span>
+            {info.signOut && <a href={info.signOut}>Sign out</a>}
+          </div>
+        )}
       </div>
     </aside>
   );

@@ -6,12 +6,13 @@ import { agentId, loadAgents, loadThreads, saveAgents, saveThreads, upsertAgent,
 import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } from "./dashboard";
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
 import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
+import { fetchInfo, type Info } from "./people";
 
-export type Route = { name: "thread" | "dashboard" | "connect" | "approvals"; threadId?: string };
+export type Route = { name: "thread" | "dashboard" | "connect" | "approvals" | "people"; threadId?: string };
 
 export function parseRoute(hash: string): Route {
   const [, name, id] = hash.replace(/^#/, "").split("/");
-  if (name === "dashboard" || name === "connect" || name === "approvals") return { name };
+  if (name === "dashboard" || name === "connect" || name === "approvals" || name === "people") return { name };
   if (name === "t" && id) return { name: "thread", threadId: id };
   return { name: "thread" };
 }
@@ -30,6 +31,7 @@ export function useConsole() {
   const [dashError, setDashError] = useState<string>();
   const [dashTick, setDashTick] = useState(0);
   const [inbox, setInbox] = useState<Inbox>();
+  const [info, setInfo] = useState<Info>({});
   const [inboxError, setInboxError] = useState<string>();
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
@@ -45,9 +47,11 @@ export function useConsole() {
     return () => removeEventListener("hashchange", on);
   }, []);
 
-  // The agent that serves this page connects itself.
+  // The agent that serves this page connects itself, and says who is signed
+  // in and whether the console is for this agent only.
   useEffect(() => {
     const base = location.origin;
+    fetchInfo(base).then(setInfo).catch(() => {});
     fetchCard(base)
       .then((card) => {
         const a: Agent = { id: agentId(base), name: card.name, base, endpoint: endpointFor(card, base, base), description: card.description, a2ui: rendersA2UI(card), connectedAt: Date.now() };
@@ -57,7 +61,9 @@ export function useConsole() {
       .catch(() => {});
   }, []);
 
-  const agent = agents.find((a) => a.id === selected) ?? agents[0];
+  const single = info.console?.singleAgent === true;
+  const served = agents.find((a) => a.id === agentId(location.origin));
+  const agent = single ? served : (agents.find((a) => a.id === selected) ?? agents[0]);
   const routed = route.threadId ? threads.find((t) => t.id === route.threadId) : undefined;
   const thread = routed ?? (route.threadId ? undefined : threads.find((t) => t.id === draftId));
   const threadId = routed?.id ?? draftId;
@@ -260,7 +266,7 @@ export function useConsole() {
     [agent, update, refreshInbox],
   );
 
-  return { agents, setAgents, threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox };
+  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.
