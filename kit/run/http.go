@@ -191,6 +191,11 @@ func (a *Agent) info(w http.ResponseWriter, r *http.Request) {
 	}
 	out := map[string]any{
 		"name": a.Name, "model": a.Model, "keys": a.Mode, "headless": a.Headless, "groups": groups, "tools": a.Tools,
+		"console": map[string]any{"singleAgent": a.cfg.SingleAgentConsole},
+	}
+	if a.access != nil && !a.access.on {
+		// On a laptop the person at the keyboard is the admin.
+		out["admin"] = true
 	}
 	if a.access != nil && a.access.on {
 		c, _ := authn.CallerFromContext(r.Context())
@@ -206,6 +211,9 @@ func (a *Agent) info(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		out["tools"], out["role"] = mine, role
+		out["admin"] = role == a.access.rules.Admin()
+		// Cloudflare Access ends the session on this path of the agent's host.
+		out["signOut"] = "/cdn-cgi/access/logout"
 	}
 	_ = json.NewEncoder(w).Encode(out)
 }

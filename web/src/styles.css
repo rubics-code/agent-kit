@@ -256,3 +256,17 @@ a:hover { color: #f7a9b0; }
 .wait-dot { width: 8px; height: 8px; border-radius: 4px; background: var(--warn); flex: none; }
 .menu-btn .count-badge { position: absolute; top: 2px; right: 2px; margin: 0; min-width: 16px; height: 16px; font-size: 10px; }
 .menu-btn { position: relative; }
+.table-box { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+.people-table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 13px; }
+.people-table th, .people-table td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--line-soft); }
+.people-table thead th { color: var(--faint); font-weight: 600; border-top: 0; background: var(--raised); }
+.people-table .right { text-align: right; }
+.people-table .area-row th { color: var(--muted); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; background: var(--raised); }
+.people-table td.ok { color: var(--ok); }
+.people-table td.warn { color: var(--warn); }
+.people-table td.no { color: var(--faint); }
+.people-table select, .add-person select, .add-person input { background: var(--raised); color: var(--text); border: 1px solid var(--line-field); border-radius: 8px; height: 36px; padding: 0 8px; font: inherit; font-size: 16px; }
+.add-person { display: flex; flex-wrap: wrap; gap: 8px; }
+.add-person input { flex: 1 1 220px; }
+.side-user { display: flex; flex-direction: column; gap: 6px; padding: 8px 4px 0; font-size: 12px; color: var(--muted); }
+.side-user a { color: var(--text); }

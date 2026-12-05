@@ -148,7 +148,7 @@ func (s *Store) SetResult(ctx context.Context, callID, result string) error {
 // newest first.
 func (s *Store) List(ctx context.Context, since time.Time) ([]Request, error) {
 	var rows []row
-	err := s.db.WithContext(ctx).Where("state = ? OR decided_at >= ?", Pending, since).Order("created_at DESC").Limit(200).Find(&rows).Error
+	err := s.db.WithContext(ctx).Where("state = ? OR decided_at >= ?", Pending, since.UTC()).Order("created_at DESC").Limit(200).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func (s *Store) List(ctx context.Context, since time.Time) ([]Request, error) {
 // Older gives the pending requests made before t.
 func (s *Store) Older(ctx context.Context, t time.Time) ([]Request, error) {
 	var rows []row
-	if err := s.db.WithContext(ctx).Where("state = ? AND created_at < ?", Pending, t).Find(&rows).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("state = ? AND created_at < ?", Pending, t.UTC()).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]Request, len(rows))
