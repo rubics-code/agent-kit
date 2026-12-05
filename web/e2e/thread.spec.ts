@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 test("a reply streams in", async ({ page }) => {
   await say(page, "say hello");
   await expect(page.getByText("Hello. I am the dev agent, and I run on the fake model.")).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Threads with devagent" }).getByText("say hello")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Chats with devagent" }).getByText("say hello")).toBeVisible();
 });
 
 test("a write waits for approval, and Approve writes it", async ({ page }) => {
