@@ -8,7 +8,7 @@ test("an agent puts a card on the dashboard from the ask bar", async ({ page }) 
   await expect(page.getByText("devagent: The card is on the dashboard.")).toBeVisible();
 
   const card = page.getByRole("region", { name: "Shopping" });
-  await expect(card.getByText("eggs")).toBeVisible();
+  await expect(card.getByText("eggs", { exact: true })).toBeVisible(); // the thread link holds "eggs" too
   await expect(card.getByText("Updated just now")).toBeVisible();
   await expect(page.getByText(/Last change just now: devagent (added|updated) “Shopping”/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Dashboard \d+ cards? · updated just now/ })).toBeVisible();
