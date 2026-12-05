@@ -3,7 +3,11 @@
 // that copy.
 package policy
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/rubics-code/agent-kit/kit/identity"
+)
 
 // Infisical says which Infisical paths an agent may read and write, and how a
 // path is labelled in copy (which environment it belongs to).
@@ -21,6 +25,9 @@ type Policy struct {
 	Operator       string
 	MaxKeyLimitUSD float64
 	Infisical      Infisical
+	// Access is who may do what. Nil means single-operator mode: every
+	// caller who passes auth holds every scope.
+	Access *identity.Access
 	// ShopifyStores are the stores (their myshopify.com domains, in lower
 	// case) that the Shopify tools may call. Each other store is refused.
 	ShopifyStores []string

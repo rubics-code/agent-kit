@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/rubics-code/agent-kit/kit/identity"
 )
 
 // Data is a policy as a JSON file, for example policy.json in the agent's
@@ -27,6 +29,10 @@ type Data struct {
 			Env  string `json:"env"`
 		} `json:"envs"`
 	} `json:"infisical"`
+	// Access gives the sign-in issuers, the roles, and the scopes of each
+	// role. Without it, the agent is in single-operator mode: every caller
+	// who passes auth holds every scope.
+	Access  *identity.AccessData `json:"access,omitempty"`
 	Shopify struct {
 		// Stores are the myshopify.com domains that the Shopify tools may call.
 		Stores []string `json:"stores"`
@@ -180,6 +186,14 @@ func FromData(d Data) (Policy, error) {
 		errs = append(errs, err)
 		envs = append(envs, envRule{p, e.Env})
 	}
+	var access *identity.Access
+	if d.Access != nil {
+		a, err := identity.NewAccess(*d.Access)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("access: %w", err))
+		}
+		access = a
+	}
 	stores := make([]string, 0, len(d.Shopify.Stores))
 	for _, st := range d.Shopify.Stores {
 		norm := strings.ToLower(strings.TrimSpace(st))
@@ -192,6 +206,7 @@ func FromData(d Data) (Policy, error) {
 		return Policy{}, err
 	}
 	return Policy{
+		Access:         access,
 		Agent:          d.Agent,
 		Operator:       d.Operator,
 		MaxKeyLimitUSD: d.MaxKeyLimitUSD,

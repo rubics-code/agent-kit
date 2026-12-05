@@ -6,18 +6,19 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
-	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/server/authn"
-	"google.golang.org/adk/v2/server/authz"
 	"google.golang.org/adk/v2/tool"
 
 	"github.com/rubics-code/agent-kit/kit/access"
 	"github.com/rubics-code/agent-kit/kit/credentials"
+	"github.com/rubics-code/agent-kit/kit/identity"
 	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/policy"
+	"github.com/rubics-code/agent-kit/kit/scopes"
 	"github.com/rubics-code/agent-kit/kit/tokens"
 	"github.com/rubics-code/agent-kit/kit/users"
 )
@@ -53,6 +54,9 @@ type teamAccess struct {
 	users    *users.Store
 	rules    users.Rules
 	groupOf  map[string]string
+	// scopesOf gives, for each role, the scopes of the tools that the role
+	// may use. The principal of a signed-in user holds these scopes.
+	scopesOf map[string]identity.Scopes
 	// on is true when the agent checks sign-in and roles: Access is set and
 	// the address is not loopback.
 	on bool
@@ -161,35 +165,34 @@ func (b *byRole) Tools(ctx agent.ReadonlyContext) ([]tool.Tool, error) {
 	return out, nil
 }
 
-// guard refuses a call to a tool that the caller's role may not use, also
-// when the model names a tool that it did not get.
-func (t *teamAccess) guard(ctx agent.Context, tl tool.Tool, _ map[string]any) (map[string]any, error) {
-	who := inbox.Speaker(ctx, ctx.UserID())
-	if role := t.role(ctx, who); !t.allows(role, tl.Name()) {
-		return map[string]any{"error": fmt.Sprintf("Not done: the role of %s may not use %s.", who, tl.Name())}, nil
+// allow is the scope guard's role check: the principal's role must allow
+// the tool. The guard runs it for each call, also for the call that runs
+// after an approval.
+func (t *teamAccess) allow(p *identity.Principal, name string) string {
+	role := ""
+	if len(p.Roles) > 0 {
+		role = p.Roles[0]
 	}
-	return nil, nil
+	if !t.allows(role, name) {
+		return fmt.Sprintf("the role %q of %s may not use %s", role, p.ID, name)
+	}
+	return ""
 }
 
-// callerUser puts the signed-in user on each A2A call, so that ADK keeps a
-// user's sessions apart from another user's sessions.
-type callerUser struct {
-	a2asrv.PassthroughCallInterceptor
-}
-
-func (callerUser) Before(ctx context.Context, callCtx *a2asrv.CallContext, _ *a2asrv.Request) (context.Context, any, error) {
-	if c, ok := authn.CallerFromContext(ctx); ok {
-		callCtx.User = a2asrv.NewAuthenticatedUser(c.UserID, c.Claims)
+// indexScopes sets scopesOf from the scope rules of the tools: the tools
+// that a role may use, and the tools that it may approve.
+func (t *teamAccess) indexScopes(rules scopes.Rules) {
+	t.scopesOf = map[string]identity.Scopes{}
+	for _, role := range t.rules.Roles {
+		var mine []string
+		for name, need := range rules {
+			if t.allows(role, name) || t.rules.MayApprove(role, name, t.groupOf[name]) {
+				mine = append(mine, need...)
+			}
+		}
+		slices.Sort(mine)
+		t.scopesOf[role] = slices.Compact(mine)
 	}
-	return ctx, nil, nil
-}
-
-// taskUser is the A2A task store's user: the signed-in user, or "" on a laptop.
-func taskUser(ctx context.Context) (string, error) {
-	if c, ok := authn.CallerFromContext(ctx); ok {
-		return c.UserID, nil
-	}
-	return "", nil
 }
 
 // bootstrap adds the first admin.
@@ -234,14 +237,6 @@ func (a *Agent) newAccess(ctx context.Context, acc *Access, _ policy.Policy, cli
 	return t, nil
 }
 
-// authorizer makes the ADK REST API refuse the sessions of another user.
-func (a *Agent) authorizer() authz.Authorizer {
-	if a.access != nil && a.access.on {
-		return authz.NewStrict()
-	}
-	return nil
-}
-
 // outerCaller gives ADK's REST API the caller that the Kit's own sign-in
 // put on the request. Without it, adkrest's default authenticator replaces
 // the caller with an empty one.
@@ -272,6 +267,13 @@ func (t *teamAccess) middleware(next http.Handler) http.Handler {
 			http.Error(w, "the sign-in check failed", http.StatusInternalServerError)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(authn.WithCaller(r.Context(), c)))
+		role, _ := c.Claims["role"].(string)
+		kind := identity.Person
+		if !strings.Contains(c.UserID, "@") {
+			kind = identity.Service // an Access service token
+		}
+		p := &identity.Principal{ID: c.UserID, Name: c.UserID, Kind: kind, Source: "cloudflare-access", Roles: []string{role}, Scopes: t.scopesOf[role]}
+		ctx := identity.WithPrincipal(authn.WithCaller(r.Context(), c), p)
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

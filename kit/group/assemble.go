@@ -43,6 +43,8 @@ type Assembly struct {
 	Guidance []string
 	// Note is the capability note for the briefing.
 	Note string
+	// ToolGroups maps each tool's name to its group id.
+	ToolGroups map[string]string
 }
 
 // Assemble turns a group list into tools, statuses and the briefing parts.
@@ -91,6 +93,7 @@ func Assemble(groups []Group, services Services, sink secrets.Sink, p policy.Pol
 			a.Guidance = append(a.Guidance, g.Guidance)
 		}
 	}
+	a.ToolGroups = names
 	a.Note = CapabilityNote(a.Statuses, p.Operator)
 	return a, nil
 }

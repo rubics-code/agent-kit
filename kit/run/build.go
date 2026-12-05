@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -30,17 +31,21 @@ import (
 	"google.golang.org/adk/v2/session/compaction"
 	"google.golang.org/adk/v2/session/database"
 	"google.golang.org/adk/v2/tool"
+	"google.golang.org/adk/v2/tool/toolsearch"
 
 	"github.com/rubics-code/agent-kit/kit/a2ui"
 	"github.com/rubics-code/agent-kit/kit/approval"
+	"github.com/rubics-code/agent-kit/kit/audit"
 	"github.com/rubics-code/agent-kit/kit/briefing"
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/dashboard"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/identity"
 	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/infisical"
 	"github.com/rubics-code/agent-kit/kit/policy"
 	"github.com/rubics-code/agent-kit/kit/providers"
+	"github.com/rubics-code/agent-kit/kit/scopes"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 	"github.com/rubics-code/agent-kit/kit/taskstore"
 	"github.com/rubics-code/agent-kit/kit/threads"
@@ -236,7 +241,11 @@ func Build(ctx context.Context, cfg Config, e credentials.Environ, stderr io.Wri
 func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultHosts map[string]bool, store secrets.Store,
 	sink secrets.Sink, pol policy.Policy, system string, memory []briefing.File, client *http.Client) error {
 	cfg := a.cfg
-	a.Kit = Kit{DB: a.db, Policy: pol, Secrets: sink, Store: store, HTTPClient: client, Mode: creds.Mode, Headless: a.Headless}
+	log, err := audit.New(a.db, nil, cfg.Now)
+	if err != nil {
+		return err
+	}
+	a.Kit = Kit{DB: a.db, Policy: pol, Secrets: sink, Store: store, HTTPClient: client, Mode: creds.Mode, Headless: a.Headless, Audit: log}
 
 	services := group.Connect(cfg.Groups, group.ConnectContext{Holds: creds.Holds, Get: creds.Optional, Store: store, HTTPClient: client})
 	hosts := map[string]string{}
@@ -251,12 +260,19 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	}
 	a.Statuses = asm.Statuses
 	tools := append([]tool.Tool{}, asm.Tools...)
+	var scoped []scopes.Tool
+	for _, t := range asm.Tools {
+		scoped = append(scoped, scopes.Tool{Tool: t, Group: asm.ToolGroups[t.Name()]})
+	}
 	if cfg.Tools != nil {
 		own, err := cfg.Tools(a.Kit)
 		if err != nil {
 			return err
 		}
 		tools = append(tools, own...)
+		for _, t := range own {
+			scoped = append(scoped, scopes.Tool{Tool: t})
+		}
 	}
 	dash, err := dashboard.New(a.db, cfg.Name)
 	if err != nil {
@@ -277,6 +293,9 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
+	if acc != nil && pol.Access != nil {
+		return errors.New("set run.Config.Access or the access part of the policy, not both")
+	}
 	if acc != nil {
 		if a.access, err = a.newAccess(ctx, acc, pol, client); err != nil {
 			return err
@@ -286,11 +305,33 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 			return err
 		}
 		tools = append(tools, userTools...)
+		for _, t := range userTools {
+			scoped = append(scoped, scopes.Tool{Tool: t})
+		}
 		for _, st := range a.Statuses {
 			for _, m := range st.Catalog {
 				a.access.groupOf[m.Name] = st.ID
 			}
 		}
+	}
+	scoped = append(scoped, scopes.Tool{Tool: cardTool, Group: "dashboard"})
+	overrides := map[string][]string{cardTool.Name(): {"dashboard:write"}}
+	maps.Copy(overrides, cfg.ToolScopes)
+	rules, err := scopes.Index(scoped, []string{toolsearch.ToolName}, overrides)
+	if err != nil {
+		return err
+	}
+	guard := &scopes.Guard{Agent: cfg.Name, Rules: rules, Audit: log, Delegate: a.delegate,
+		User: func(ctx agent.Context) string { return inbox.Speaker(ctx, ctx.UserID()) }}
+	if a.access != nil {
+		a.access.indexScopes(rules)
+		if a.access.on {
+			guard.Allow = a.access.allow
+		}
+	}
+	accessPlugin, err := guard.Plugin()
+	if err != nil {
+		return err
 	}
 	a.writes = map[string]bool{}
 	for _, t := range tools {
@@ -331,14 +372,14 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
-	var beforeTool []llmagent.BeforeToolCallback
+	// The model sees only the tools of the caller's role. The scope guard
+	// also refuses a call to any other tool.
 	if a.access != nil && a.access.on {
 		byRole, err := a.access.roleToolsets(tools, core, cfg.ToolSearch)
 		if err != nil {
 			return err
 		}
 		toolsets = []tool.Toolset{byRole}
-		beforeTool = append(beforeTool, a.access.guard)
 	}
 	memText := func() string {
 		var b strings.Builder
@@ -357,7 +398,6 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		Toolsets:             toolsets,
 		BeforeModelCallbacks: []llmagent.BeforeModelCallback{inbox.DecisionReply(), approval.CleanHistory(), tokens.StablePrefix(tokens.DateAndMemory(cfg.Now, memText))},
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{approval.FalseClaimCheck()},
-		BeforeToolCallbacks:  beforeTool,
 	})
 	if err != nil {
 		return err
@@ -371,11 +411,11 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		return err
 	}
 	a.Sessions = sessions
-	tasks, err := taskstore.New(a.db, taskUser)
+	tasks, err := taskstore.New(a.db, a2asrv.NewTaskStoreAuthenticator())
 	if err != nil {
 		return err
 	}
-	guard, err := approval.ReplayGuard()
+	replay, err := approval.ReplayGuard()
 	if err != nil {
 		return err
 	}
@@ -393,7 +433,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
-	plugins := runner.PluginConfig{Plugins: []*plugin.Plugin{guard, recorder, threadRec}}
+	plugins := runner.PluginConfig{Plugins: []*plugin.Plugin{accessPlugin, replay, recorder, threadRec}}
 	a.appName = ag.Name()
 	rc := runner.Config{AppName: ag.Name(), Agent: ag, SessionService: sessions, PluginConfig: plugins, Compaction: comp}
 	if a.Runner, err = runner.New(rc); err != nil {
@@ -403,7 +443,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux := http.NewServeMux()
 	rest, err := adkrest.NewServer(adkrest.ServerConfig{
 		SessionService: sessions, AgentLoader: agent.NewSingleLoader(ag), PluginConfig: plugins, Compaction: comp,
-		BindHost: cfg.Addr, AllowedOrigins: cfg.Origins, Authenticator: outerCaller, Authorizer: a.authorizer(),
+		BindHost: cfg.Addr, AllowedOrigins: cfg.Origins, Authenticator: outerCaller, Authorizer: identity.Authorizer{},
 	})
 	if err != nil {
 		return err
@@ -423,11 +463,12 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		AfterExecuteCallback: a2ui.ApprovalCardsFor(a.cardView, a2ui.DefaultChoices...),
 	})
 	mux.Handle(a2asrv.WellKnownAgentCardPath, a2asrv.NewStaticAgentCardHandler(card))
-	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(callerUser{}, approvalRights{a: a}))))
+	mux.Handle("/a2a", a2asrv.NewJSONRPCHandler(a2asrv.NewHandler(exec, a2asrv.WithTaskStore(tasks), a2asrv.WithCallInterceptors(a2aUser{}, approvalRights{a: a}))))
 	mux.Handle("/kit/dashboard", dash.Handler())
 	mux.Handle("/kit/dashboard/", dash.Handler())
 	mux.Handle("/kit/transcribe", transcribe.Handler(stt))
 	mux.HandleFunc("GET /kit/info", a.info)
+	mux.HandleFunc("GET /kit/whoami", whoami)
 	mux.HandleFunc("GET /kit/approvals", a.listApprovals)
 	mux.HandleFunc("POST /kit/approvals/{id}", a.decideApproval)
 	mux.HandleFunc("GET /kit/threads", a.listThreads)
@@ -457,7 +498,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		console = os.DirFS(dir)
 	}
 	mux.Handle("/", web.Handler(console))
-	h, err := protect(mux, cfg, a.env(), a.access)
+	h, err := protect(ctx, mux, cfg, a.env(), pol, client, a.access)
 	if err != nil {
 		return err
 	}

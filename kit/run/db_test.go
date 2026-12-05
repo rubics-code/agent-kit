@@ -11,6 +11,7 @@ import (
 	"google.golang.org/genai"
 
 	"github.com/rubics-code/agent-kit/kit/credentials"
+	"github.com/rubics-code/agent-kit/kit/identity"
 	"github.com/rubics-code/agent-kit/kit/internal/kittest"
 )
 
@@ -47,14 +48,16 @@ func TestAPendingApprovalSurvivesARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const user = "operator"
+	const user = identity.OperatorID
+	// The access guard needs a principal, as in Chat.
+	ctx := identity.WithPrincipal(t.Context(), identity.LocalOperator(""))
 	id := uuid.NewString()
-	if _, err := first.Sessions.Create(t.Context(), &session.CreateRequest{AppName: first.appName, UserID: user, SessionID: id}); err != nil {
+	if _, err := first.Sessions.Create(ctx, &session.CreateRequest{AppName: first.appName, UserID: user, SessionID: id}); err != nil {
 		t.Fatal(err)
 	}
 	var ask *genai.FunctionCall
 	msg := genai.NewContentFromText("Write a note called Plants with the text: water on Friday.", genai.RoleUser)
-	for ev, err := range first.Runner.Run(t.Context(), user, id, msg, agent.RunConfig{}) {
+	for ev, err := range first.Runner.Run(ctx, user, id, msg, agent.RunConfig{}) {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,7 +86,7 @@ func TestAPendingApprovalSurvivesARestart(t *testing.T) {
 	answer := &genai.Content{Role: genai.RoleUser, Parts: []*genai.Part{{FunctionResponse: &genai.FunctionResponse{
 		ID: ask.ID, Name: toolconfirmation.FunctionCallName, Response: map[string]any{"confirmed": true, "payload": map[string]any{"argsHash": hash}},
 	}}}}
-	for _, err := range second.Runner.Run(t.Context(), user, id, answer, agent.RunConfig{}) {
+	for _, err := range second.Runner.Run(ctx, user, id, answer, agent.RunConfig{}) {
 		if err != nil {
 			t.Fatal(err)
 		}
