@@ -34,6 +34,8 @@ export type Thread = {
   state?: string;
   streaming?: string; // the reply text while it streams
   dashboardAt?: number; // when this thread last changed the dashboard
+  pinned?: boolean;
+  serverAt?: number; // when the server's copy last changed
 };
 
 export function newThread(id: string, agentId: string, now: number): Thread {

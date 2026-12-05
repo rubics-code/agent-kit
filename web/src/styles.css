@@ -270,3 +270,7 @@ a:hover { color: #f7a9b0; }
 .add-person input { flex: 1 1 220px; }
 .side-user { display: flex; flex-direction: column; gap: 6px; padding: 8px 4px 0; font-size: 12px; color: var(--muted); }
 .side-user a { color: var(--text); }
+.thread-actions { display: flex; gap: 6px; flex: none; }
+.rename { display: flex; gap: 6px; align-items: center; }
+.rename input { flex: 1; min-width: 0; background: var(--raised); color: var(--text); border: 1px solid var(--line-field); border-radius: 8px; height: 34px; padding: 0 10px; font: inherit; font-size: 16px; }
+@media (max-width: 640px) { .thread-actions .btn { padding: 0 10px; } }

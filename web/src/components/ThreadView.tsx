@@ -16,13 +16,18 @@ export type ThreadActions = {
   decide: (confirmationId: string, approve: boolean) => void;
 };
 
-export function ThreadView({ agent, thread, busy, onMenu, actions }: {
+export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onPin }: {
   agent: Agent;
   thread?: Thread;
   busy: boolean;
   onMenu: () => void;
   actions: ThreadActions;
+  onRename?: (title: string) => Promise<void>;
+  onPin?: (pinned: boolean) => Promise<void>;
 }) {
+  const [renaming, setRenaming] = useState(false);
+  const [title, setTitle] = useState("");
+  const [err, setErr] = useState<string>();
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread?.items.length, thread?.streaming]);
   const color = agentColor(agent.id);
@@ -36,10 +41,30 @@ export function ThreadView({ agent, thread, busy, onMenu, actions }: {
           {busy && <span className="ring" />}
           <span className="core" style={{ background: color }}>{initial(agent.name)}</span>
         </span>
-        <div className="stack" style={{ flex: 1 }}>
-          <span className="top-title">{thread?.title ?? "New thread"}</span>
-          <span className="meta">{agent.name}{agent.description ? ` · ${agent.description}` : ""}</span>
+        <div className="stack" style={{ flex: 1, minWidth: 0 }}>
+          {renaming ? (
+            <form className="rename" onSubmit={(e) => {
+              e.preventDefault();
+              const t = title.trim();
+              if (!t || !onRename) return;
+              onRename(t).then(() => setRenaming(false), (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+            }}>
+              <label htmlFor="thread-title" className="sr-only">Thread name</label>
+              <input id="thread-title" value={title} autoFocus onChange={(e) => setTitle(e.target.value)} />
+              <button type="submit" className="btn primary">Save</button>
+              <button type="button" className="btn" onClick={() => setRenaming(false)}>Cancel</button>
+            </form>
+          ) : (
+            <span className="top-title">{thread?.title ?? "New thread"}</span>
+          )}
+          <span className="meta">{err ?? `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`}</span>
         </div>
+        {thread && thread.items.length > 0 && !renaming && onRename && onPin && (
+          <div className="thread-actions">
+            <button type="button" className="btn" onClick={() => { setTitle(thread.title); setRenaming(true); setErr(undefined); }}>Rename</button>
+            <button type="button" className="btn" onClick={() => { onPin(!thread.pinned).catch((x: unknown) => setErr(x instanceof Error ? x.message : String(x))); }}>{thread.pinned ? "Unpin" : "Pin"}</button>
+          </div>
+        )}
       </header>
 
       <div className="scroll">

@@ -7,6 +7,7 @@ import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } 
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
 import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
 import { fetchInfo, type Info } from "./people";
+import { fetchHistory, fetchThreads, merge, patchThread, stale } from "./serverThreads";
 
 export type Route = { name: "thread" | "dashboard" | "connect" | "approvals" | "people"; threadId?: string };
 
@@ -246,11 +247,57 @@ export function useConsole() {
     }
   }, [agent, update]);
 
+  // The thread list on the server: new threads from another device, and
+  // each title and pin.
+  const refreshThreads = useCallback(async () => {
+    if (!agent) return;
+    try {
+      const list = await fetchThreads(agent, location.origin);
+      setThreads((local) => merge(local, list, agent.id));
+    } catch {
+      // An agent without the thread list keeps the browser's threads.
+    }
+  }, [agent]);
+
   useEffect(() => {
     void refreshInbox();
-    const t = setInterval(() => void refreshInbox(), 20_000);
+    void refreshThreads();
+    const t = setInterval(() => {
+      void refreshInbox();
+      void refreshThreads();
+    }, 20_000);
     return () => clearInterval(t);
-  }, [refreshInbox, dashTick]);
+  }, [refreshInbox, refreshThreads, dashTick]);
+
+  // A thread that changed on the server (another device, or a decision in
+  // Approvals) loads its history from there when it opens.
+  const current = threads.find((t) => t.id === threadId);
+  const needsHistory = !!current && stale(current) && !busy[current.id];
+  useEffect(() => {
+    if (!agent || !needsHistory || !current) return;
+    const id = current.id;
+    fetchHistory(agent, id, location.origin)
+      .then((items) => update(id, (t) => ({ ...t, items, updatedAt: t.serverAt ?? t.updatedAt, pendingTaskId: undefined })))
+      .catch(() => {});
+  }, [agent, needsHistory, current, update]);
+
+  const renameThread = useCallback(
+    async (id: string, title: string) => {
+      if (!agent) return;
+      const s = await patchThread(agent, id, { title }, location.origin);
+      update(id, (t) => ({ ...t, title: s.title }));
+    },
+    [agent, update],
+  );
+
+  const pinThread = useCallback(
+    async (id: string, pinned: boolean) => {
+      if (!agent) return;
+      const s = await patchThread(agent, id, { pinned }, location.origin);
+      update(id, (t) => ({ ...t, pinned: s.pinned }));
+    },
+    [agent, update],
+  );
 
   // decideInInbox approves or rejects a request from the Approvals page. The
   // tool runs in the thread of the person who asked.
@@ -266,7 +313,7 @@ export function useConsole() {
     [agent, update, refreshInbox],
   );
 
-  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox };
+  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.

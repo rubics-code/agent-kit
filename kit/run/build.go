@@ -43,6 +43,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/providers"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 	"github.com/rubics-code/agent-kit/kit/taskstore"
+	"github.com/rubics-code/agent-kit/kit/threads"
 	"github.com/rubics-code/agent-kit/kit/tokens"
 	"github.com/rubics-code/agent-kit/kit/transcribe"
 	"github.com/rubics-code/agent-kit/kit/users"
@@ -68,6 +69,7 @@ type Agent struct {
 	db      *gorm.DB
 	access  *teamAccess
 	inbox   *inbox.Store
+	threads *threads.Store
 	writes  map[string]bool // the tools behind the approval gate
 	stderr  io.Writer
 }
@@ -263,6 +265,9 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if a.inbox, err = inbox.New(a.db); err != nil {
 		return err
 	}
+	if a.threads, err = threads.New(a.db); err != nil {
+		return err
+	}
 	cardTool, err := dash.Tool()
 	if err != nil {
 		return err
@@ -384,7 +389,11 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
-	plugins := runner.PluginConfig{Plugins: []*plugin.Plugin{guard, recorder}}
+	threadRec, err := a.threads.Recorder()
+	if err != nil {
+		return err
+	}
+	plugins := runner.PluginConfig{Plugins: []*plugin.Plugin{guard, recorder, threadRec}}
 	a.appName = ag.Name()
 	rc := runner.Config{AppName: ag.Name(), Agent: ag, SessionService: sessions, PluginConfig: plugins, Compaction: comp}
 	if a.Runner, err = runner.New(rc); err != nil {
@@ -421,6 +430,9 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.HandleFunc("GET /kit/info", a.info)
 	mux.HandleFunc("GET /kit/approvals", a.listApprovals)
 	mux.HandleFunc("POST /kit/approvals/{id}", a.decideApproval)
+	mux.HandleFunc("GET /kit/threads", a.listThreads)
+	mux.HandleFunc("PATCH /kit/threads/{id}", a.changeThread)
+	mux.HandleFunc("GET /kit/threads/{id}/messages", a.threadMessages)
 	mux.HandleFunc("GET /kit/people", a.people)
 	mux.HandleFunc("POST /kit/people", a.putPerson)
 	mux.HandleFunc("DELETE /kit/people/{email}", a.removePerson)
