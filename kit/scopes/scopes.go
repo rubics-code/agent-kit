@@ -102,6 +102,10 @@ type Guard struct {
 	// the reason to refuse, or "" to let the answer through. Without it, a
 	// person acts only in their own sessions.
 	Delegate func(ctx agent.Context, p *identity.Principal, tool string) string
+	// User gives the user who acts in a run. Default: the session's user.
+	// In a shared session (a channel), the person who wrote the message
+	// acts, not the session's owner.
+	User func(ctx agent.Context) string
 
 	denied sync.Map // invocation id + call id, for the calls that Before refused
 }
@@ -146,7 +150,11 @@ func (g *Guard) before(ctx agent.Context, t tool.Tool, args map[string]any) (map
 		return g.deny(ctx, t, args, nil, "no signed-in user")
 	}
 	tc := ctx.ToolConfirmation()
-	delegated := !p.Local && ctx.UserID() != p.ID
+	user := ctx.UserID()
+	if g.User != nil {
+		user = g.User(ctx)
+	}
+	delegated := !p.Local && user != p.ID
 	if delegated {
 		why := "this session belongs to another user"
 		if tc != nil && g.Delegate != nil {

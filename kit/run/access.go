@@ -16,6 +16,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/access"
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/identity"
+	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/policy"
 	"github.com/rubics-code/agent-kit/kit/scopes"
 	"github.com/rubics-code/agent-kit/kit/tokens"
@@ -154,7 +155,7 @@ func (b *byRole) Name() string { return "kit_role_tools" }
 
 func (b *byRole) Tools(ctx agent.ReadonlyContext) ([]tool.Tool, error) {
 	var out []tool.Tool
-	for _, ts := range b.sets[b.access.role(ctx, ctx.UserID())] {
+	for _, ts := range b.sets[b.access.role(ctx, inbox.Speaker(ctx, ctx.UserID()))] {
 		tl, err := ts.Tools(ctx)
 		if err != nil {
 			return nil, err

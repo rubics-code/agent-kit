@@ -4,11 +4,12 @@ import type { Agent } from "./storage";
 import { kitURL } from "./dashboard";
 import type { Item, Thread } from "./thread";
 
-export type ServerThread = { id: string; kind: string; title: string; pinned: boolean; createdAt: string; updatedAt: string };
+export type ServerThread = { id: string; kind: string; title: string; pinned: boolean; members?: string[]; createdAt: string; updatedAt: string };
 
 type ServerItem = {
   kind: "user" | "agent" | "tool" | "approval";
   id: string;
+  author?: string;
   at: number;
   text?: string;
   name?: string;
@@ -45,7 +46,7 @@ export async function fetchHistory(agent: Agent, id: string, pageOrigin: string,
 function toItem(s: ServerItem): Item {
   switch (s.kind) {
     case "user":
-      return { kind: "user", id: s.id, text: s.text ?? "", at: s.at };
+      return { kind: "user", id: s.id, text: s.text ?? "", at: s.at, author: s.author };
     case "agent":
       return { kind: "agent", id: s.id, text: s.text ?? "", at: s.at };
     case "tool":
@@ -64,11 +65,11 @@ export function merge(local: Thread[], server: ServerThread[], agentId: string):
     const t = byId.get(s.id);
     const updated = Date.parse(s.updatedAt);
     if (!t) {
-      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated });
+      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members });
       continue;
     }
     const i = out.indexOf(t);
-    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated };
+    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members };
   }
   return out;
 }
@@ -77,4 +78,46 @@ export function merge(local: Thread[], server: ServerThread[], agentId: string):
 // person used the thread on another device, or someone decided a request.
 export function stale(t: Thread): boolean {
   return t.serverAt !== undefined && (t.items.length === 0 || t.serverAt > t.updatedAt + 2000);
+}
+
+function kindOf(s: ServerThread): "chat" | "channel" {
+  return s.kind === "channel" ? "channel" : "chat";
+}
+
+// A channel: a team's shared conversation with the agent.
+export async function createChannel(agent: Agent, title: string, members: string[], pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+  const res = await fetchFn(kitURL(agent, "/kit/channels", pageOrigin), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, members }),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
+  return ((await res.json()) as { thread: ServerThread }).thread;
+}
+
+// postToChannel sends a message; the answer is the channel's history.
+export async function postToChannel(agent: Agent, id: string, text: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<Item[]> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/messages`, pageOrigin), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
+  return (((await res.json()) as { items?: ServerItem[] }).items ?? []).map(toItem);
+}
+
+export async function addMember(agent: Agent, id: string, email: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/members`, pageOrigin), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
+  return ((await res.json()) as { thread: ServerThread }).thread;
+}
+
+// shortName is the part of an email before the @, for an author's name.
+export function shortName(email: string): string {
+  const n = email.split("@")[0] ?? email;
+  return n.charAt(0).toUpperCase() + n.slice(1);
 }

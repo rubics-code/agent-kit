@@ -8,12 +8,17 @@ import { Approval } from "./Approval";
 import { IconMenu, IconMic } from "./icons";
 import { Recorder, transcribe } from "../lib/voice";
 import { Markdown } from "../lib/markdown";
+import { shortName } from "../lib/serverThreads";
 
 export type ThreadActions = {
   send: (text: string, voice?: boolean) => void;
   addToDashboard: (itemId: string) => Promise<void>;
   action: (a: ActionPayload) => void;
   decide: (confirmationId: string, approve: boolean) => void;
+  // view says, from Approvals, whether this person may approve a request.
+  view?: (confirmationId: string) => { mayApprove: boolean; waitsFor?: string; mine: boolean } | undefined;
+  me?: string;
+  addMember?: (email: string) => Promise<void>;
 };
 
 export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onPin }: {
@@ -28,6 +33,8 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState("");
   const [err, setErr] = useState<string>();
+  const [adding, setAdding] = useState(false);
+  const [member, setMember] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread?.items.length, thread?.streaming]);
   const color = agentColor(agent.id);
@@ -57,10 +64,24 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
           ) : (
             <span className="top-title">{thread?.title ?? "New thread"}</span>
           )}
-          <span className="meta">{err ?? `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`}</span>
+          <span className="meta">{err ?? (thread?.kind === "channel" ? `Channel · ${(thread.members ?? []).map(shortName).join(", ")} and ${agent.name}` : `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`)}</span>
+          {adding && (
+            <form className="rename" onSubmit={(e) => {
+              e.preventDefault();
+              const m = member.trim();
+              if (!m || !actions.addMember) return;
+              actions.addMember(m).then(() => { setAdding(false); setMember(""); }, (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+            }}>
+              <label htmlFor="member-email" className="sr-only">Email of the person to add</label>
+              <input id="member-email" type="email" placeholder="name@example.com" value={member} autoFocus onChange={(e) => setMember(e.target.value)} />
+              <button type="submit" className="btn primary">Add</button>
+              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
+            </form>
+          )}
         </div>
         {thread && thread.items.length > 0 && !renaming && onRename && onPin && (
           <div className="thread-actions">
+            {thread.kind === "channel" && actions.addMember && <button type="button" className="btn" onClick={() => { setAdding(true); setErr(undefined); }}>Add people</button>}
             <button type="button" className="btn" onClick={() => { setTitle(thread.title); setRenaming(true); setErr(undefined); }}>Rename</button>
             <button type="button" className="btn" onClick={() => { onPin(!thread.pinned).catch((x: unknown) => setErr(x instanceof Error ? x.message : String(x))); }}>{thread.pinned ? "Unpin" : "Pin"}</button>
           </div>
@@ -73,7 +94,7 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
           {items.length > 0 && <div className="day">{new Date(items[0]!.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}, {clock(items[0]!.at)}</div>}
           {group(items).map((g, i) =>
             g.who === "user" ? (
-              <UserMsg key={i} items={g.items} />
+              <UserMsg key={i} items={g.items} me={actions.me} />
             ) : (
               <AgentMsg key={i} agent={agent} color={color} items={g.items} busy={busy} actions={actions} />
             ),
@@ -117,14 +138,15 @@ function group(items: Item[]): Group[] {
   return out;
 }
 
-function UserMsg({ items }: { items: Item[] }) {
+function UserMsg({ items, me }: { items: Item[]; me?: string }) {
   const it = items[0]!;
   if (it.kind !== "user") return null;
+  const name = !it.author || it.author === me ? "You" : shortName(it.author);
   return (
     <div className="msg">
-      <span className="avatar sm" style={{ background: "#F2A65A", color: "#1A1206" }}>Y</span>
+      <span className="avatar sm" style={{ background: name === "You" ? "#F2A65A" : agentColor(it.author ?? ""), color: "#1A1206" }}>{name.charAt(0)}</span>
       <div className="msg-body">
-        <div className="msg-head"><b>You</b> <span>· {it.voice ? "voice" : "typed"} · {clock(it.at)}</span></div>
+        <div className="msg-head"><b>{name}</b> <span>· {it.voice ? "voice" : "typed"} · {clock(it.at)}</span></div>
         <p className="msg-text">{it.text}</p>
       </div>
     </div>
@@ -156,7 +178,7 @@ function AgentMsg({ agent, color, items, busy, actions }: { agent: Agent; color:
                 <A2uiBlock key={it.id} messages={it.messages} onAction={busy ? undefined : actions.action} />
               );
             case "approval":
-              return <Approval key={it.id} item={it} busy={busy} onAction={actions.action} onDecide={(ok) => actions.decide(it.confirmationId, ok)} />;
+              return <Approval key={it.id} item={it} busy={busy} view={actions.view?.(it.confirmationId)} onAction={actions.action} onDecide={(ok) => actions.decide(it.confirmationId, ok)} />;
             default:
               return null;
           }

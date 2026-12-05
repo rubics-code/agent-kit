@@ -128,8 +128,9 @@ func (a *Agent) delegate(ctx agent.Context, p *identity.Principal, tool string) 
 	if !a.access.rules.MayApprove(a.access.role(ctx, p.ID), tool, a.access.groupOf[tool]) {
 		return fmt.Sprintf("the role of %s may not approve %s", p.ID, tool)
 	}
-	if !a.access.allows(a.access.role(ctx, ctx.UserID()), tool) {
-		return fmt.Sprintf("the role of %s, who asked, may not use %s", ctx.UserID(), tool)
+	asker := inbox.Speaker(ctx, ctx.UserID())
+	if !a.access.allows(a.access.role(ctx, asker), tool) {
+		return fmt.Sprintf("the role of %s, who asked, may not use %s", asker, tool)
 	}
 	return ""
 }
@@ -156,7 +157,9 @@ func (a *Agent) decide(ctx context.Context, q inbox.Request, approve bool, who, 
 		ID: q.ID, Name: toolconfirmation.FunctionCallName, Response: map[string]any{"confirmed": approve, "payload": payload},
 	}}}}
 	var reply strings.Builder
-	for ev, err := range a.Runner.Run(inbox.WithDecider(ctx, who), q.AskedBy, q.SessionID, msg, agent.RunConfig{}) {
+	// The tool runs as the person who asked, in the session of the request.
+	run := inbox.WithSpeaker(inbox.WithDecider(ctx, who), q.AskedBy)
+	for ev, err := range a.Runner.Run(run, q.RunUser(), q.SessionID, msg, agent.RunConfig{}) {
 		if err != nil {
 			return reply.String(), err
 		}

@@ -6,9 +6,10 @@ import { IconShield } from "./icons";
 
 type ApprovalItem = Extract<Item, { kind: "approval" }>;
 
-export function Approval({ item, busy, onAction, onDecide }: {
+export function Approval({ item, busy, view, onAction, onDecide }: {
   item: ApprovalItem;
   busy: boolean;
+  view?: { mayApprove: boolean; waitsFor?: string; mine: boolean };
   onAction: (a: ActionPayload) => void;
   onDecide: (approve: boolean) => void;
 }) {
@@ -43,10 +44,11 @@ export function Approval({ item, busy, onAction, onDecide }: {
               ))}
             </dl>
           )}
+          {!decided && view && !view.mayApprove && <p className="waits">Waits for {view.waitsFor ?? "another person"}</p>}
           {!decided && (
             <div className="btn-row">
-              <button type="button" className="btn primary" disabled={busy} onClick={() => onDecide(true)}>Approve</button>
-              <button type="button" className="btn" disabled={busy} onClick={() => onDecide(false)}>Reject</button>
+              {(!view || view.mayApprove) && <button type="button" className="btn primary" disabled={busy} onClick={() => onDecide(true)}>Approve</button>}
+              {(!view || view.mayApprove || view.mine) && <button type="button" className="btn" disabled={busy} onClick={() => onDecide(false)}>{view && !view.mayApprove ? "Withdraw" : "Reject"}</button>}
             </div>
           )}
         </>

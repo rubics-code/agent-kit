@@ -5,7 +5,7 @@ import { A2UI_MIME, type Artifact, type Part, type StreamEvent } from "./a2a";
 export type Approval = { tool: string; title?: string; summary: string; argsHash: string; args: Record<string, unknown> };
 
 export type Item =
-  | { kind: "user"; id: string; text: string; at: number; voice?: boolean }
+  | { kind: "user"; id: string; text: string; at: number; voice?: boolean; author?: string }
   | { kind: "agent"; id: string; text: string; at: number }
   | { kind: "tool"; id: string; name: string; state: "running" | "done" | "waiting" | "failed" | "rejected"; at: number; ms?: number }
   | {
@@ -36,6 +36,8 @@ export type Thread = {
   dashboardAt?: number; // when this thread last changed the dashboard
   pinned?: boolean;
   serverAt?: number; // when the server's copy last changed
+  kind?: "chat" | "channel";
+  members?: string[];
 };
 
 export function newThread(id: string, agentId: string, now: number): Thread {

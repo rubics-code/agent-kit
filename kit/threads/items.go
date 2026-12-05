@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"iter"
+	"regexp"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 // console's own items: user, agent, tool and approval.
 type Item struct {
 	Kind           string         `json:"kind"`
+	Author         string         `json:"author,omitempty"` // in a channel, who wrote a user item
 	ID             string         `json:"id"`
 	At             int64          `json:"at"` // ms since 1970
 	Text           string         `json:"text,omitempty"`
@@ -66,7 +68,8 @@ func Items(events iter.Seq[*session.Event]) []Item {
 					out[n].State = toolState(p.FunctionResponse.Response)
 				}
 			case p.Text != "" && ev.Author == "user":
-				out = append(out, Item{Kind: "user", ID: id, At: at, Text: p.Text})
+				author, text := SplitSpeaker(p.Text)
+				out = append(out, Item{Kind: "user", ID: id, At: at, Text: text, Author: author})
 			case p.Text != "":
 				// One agent item for consecutive text of one reply.
 				if l := len(out) - 1; l >= 0 && out[l].Kind == "agent" && strings.HasPrefix(out[l].ID, ev.ID+"-") {
@@ -91,4 +94,19 @@ func toolState(r map[string]any) string {
 		return "rejected"
 	}
 	return "done"
+}
+
+var speakerRe = regexp.MustCompile(`^From (\S+) \(([\w-]*)\): `)
+
+// SpeakerLine is how a channel message starts, so that the model knows who
+// wrote it: "From matt@example.com (owner): ".
+func SpeakerLine(email, role string) string { return fmt.Sprintf("From %s (%s): ", email, role) }
+
+// SplitSpeaker takes the speaker line off a channel message.
+func SplitSpeaker(text string) (author, rest string) {
+	m := speakerRe.FindStringSubmatchIndex(text)
+	if m == nil {
+		return "", text
+	}
+	return text[m[2]:m[3]], text[m[1]:]
 }

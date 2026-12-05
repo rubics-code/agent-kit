@@ -321,7 +321,8 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
-	guard := &scopes.Guard{Agent: cfg.Name, Rules: rules, Audit: log, Delegate: a.delegate}
+	guard := &scopes.Guard{Agent: cfg.Name, Rules: rules, Audit: log, Delegate: a.delegate,
+		User: func(ctx agent.Context) string { return inbox.Speaker(ctx, ctx.UserID()) }}
 	if a.access != nil {
 		a.access.indexScopes(rules)
 		if a.access.on {
@@ -473,6 +474,10 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.HandleFunc("GET /kit/threads", a.listThreads)
 	mux.HandleFunc("PATCH /kit/threads/{id}", a.changeThread)
 	mux.HandleFunc("GET /kit/threads/{id}/messages", a.threadMessages)
+	mux.HandleFunc("POST /kit/channels", a.createChannel)
+	mux.HandleFunc("POST /kit/channels/{id}/messages", a.postToChannel)
+	mux.HandleFunc("POST /kit/channels/{id}/members", a.addMember)
+	mux.HandleFunc("DELETE /kit/channels/{id}/members/{email}", a.removeMember)
 	mux.HandleFunc("GET /kit/people", a.people)
 	mux.HandleFunc("POST /kit/people", a.putPerson)
 	mux.HandleFunc("DELETE /kit/people/{email}", a.removePerson)
