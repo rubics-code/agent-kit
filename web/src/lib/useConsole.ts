@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionPayload } from "@a2ui/web_core";
 import { A2AClient, A2UI_MIME, endpointFor, fetchCard, newId, rendersA2UI, userMessage, type Part } from "./a2a";
 import { catalogIds } from "./catalogIds";
-import { agentId, loadAgents, loadThreads, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
+import { agentId, loadAgents, loadThreads, otherUser, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
 import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } from "./dashboard";
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
 import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
@@ -288,6 +288,14 @@ export function useConsole() {
       // An agent without the thread list keeps the browser's threads.
     }
   }, [agent]);
+
+  // Another person signed in on this browser: the threads that it keeps are
+  // not theirs. The server's list fills the sidebar again.
+  useEffect(() => {
+    if (!info.user || !otherUser(info.user)) return;
+    setThreads([]);
+    void refreshThreads();
+  }, [info.user, refreshThreads]);
 
   useEffect(() => {
     void refreshInbox();

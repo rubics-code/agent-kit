@@ -58,9 +58,15 @@ function toItem(s: ServerItem): Item {
 
 // merge puts the server's list into the local threads: a new thread from
 // another device, and the title and the pin of each thread.
+//
+// A thread of this agent that came from the server and is not in the list
+// now goes away: the person signed in is another person, or a member left a
+// channel. A new thread that is not on the server yet stays.
 export function merge(local: Thread[], server: ServerThread[], agentId: string): Thread[] {
-  const byId = new Map(local.map((t) => [t.id, t]));
-  const out = [...local];
+  const onServer = new Set(server.map((s) => s.id));
+  const kept = local.filter((t) => t.agentId !== agentId || t.serverAt === undefined || onServer.has(t.id));
+  const byId = new Map(kept.map((t) => [t.id, t]));
+  const out = [...kept];
   for (const s of server) {
     const t = byId.get(s.id);
     const updated = Date.parse(s.updatedAt);

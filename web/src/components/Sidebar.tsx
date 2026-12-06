@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Agent } from "../lib/storage";
+import { forgetThreads, type Agent } from "../lib/storage";
 import type { Thread } from "../lib/thread";
 import type { Info } from "../lib/people";
 import { agentColor, ago, initial } from "../lib/look";
@@ -142,7 +142,7 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
         {info?.user && (
           <div className="side-user">
             <span>{info.user}{info.role ? ` · ${info.role}` : ""}</span>
-            {info.signOut && <a href={info.signOut}>Sign out</a>}
+            {info.signOut && <a href={info.signOut} onClick={() => forgetThreads()}>Sign out</a>}
           </div>
         )}
       </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentId, loadAgents, loadThreads, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
+import { agentId, forgetThreads, loadAgents, loadThreads, otherUser, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
 import { newThread } from "./thread";
 
 class Mem implements Storage {
@@ -26,6 +26,16 @@ describe("storage", () => {
   it("drops the streaming text when it saves a thread", () => {
     saveThreads([{ ...newThread("c", "a", 5), streaming: "half" }], localStorage);
     expect(loadThreads(localStorage)[0]).toMatchObject({ id: "c", streaming: undefined });
+  });
+  it("knows when another person signs in, and forgets the threads at sign out", () => {
+    const store = new Mem();
+    expect(otherUser("brewer@example.com", store)).toBe(true);
+    expect(otherUser("brewer@example.com", store)).toBe(false);
+    expect(otherUser("owner@example.com", store)).toBe(true);
+    saveThreads([newThread("c", "a", 5)], store);
+    forgetThreads(store);
+    expect(loadThreads(store)).toEqual([]);
+    expect(otherUser("owner@example.com", store)).toBe(true);
   });
   it("gives a bad store as empty", () => {
     localStorage.setItem("console.agents.v1", "{not json");
