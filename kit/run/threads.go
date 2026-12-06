@@ -33,11 +33,12 @@ func (a *Agent) listThreads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"threads": ts})
 }
 
-// changeThread answers PATCH /kit/threads/{id} with {"title"} or {"pinned"}.
+// changeThread answers PATCH /kit/threads/{id} with {"title"}, {"pinned"},
+// or a channel's {"purpose"}. Each member of a channel may change it.
 func (a *Agent) changeThread(w http.ResponseWriter, r *http.Request) {
 	var c threads.Change
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c); err != nil {
-		http.Error(w, `send {"title": "..."} or {"pinned": true}`, http.StatusBadRequest)
+		http.Error(w, `send {"title": "..."}, {"pinned": true} or {"purpose": "..."}`, http.StatusBadRequest)
 		return
 	}
 	t, err := a.threads.Update(r.Context(), a.owner(r), r.PathValue("id"), c)

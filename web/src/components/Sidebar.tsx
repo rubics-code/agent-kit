@@ -20,7 +20,7 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
   onAgent: (id: string) => void;
   onThread: (id: string) => void;
   onNewThread: () => void;
-  onNewChannel?: (title: string) => Promise<void>;
+  onNewChannel?: (title: string, purpose: string) => Promise<void>;
 }) {
   const agent = agents.find((a) => a.id === agentId);
   const all = threads.filter((t) => t.agentId === agentId).sort((a, b) => Math.max(b.updatedAt, b.serverAt ?? 0) - Math.max(a.updatedAt, a.serverAt ?? 0));
@@ -30,6 +30,7 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
   const mine = chats.filter((t) => !t.pinned);
   const [making, setMaking] = useState(false);
   const [name, setName] = useState("");
+  const [purpose, setPurpose] = useState("");
   const [err, setErr] = useState<string>();
   const single = info?.console?.singleAgent === true;
   return (
@@ -84,17 +85,19 @@ export function Sidebar({ agents, threads, agentId, threadId, route, busyThread,
               e.preventDefault();
               const n = name.trim();
               if (!n) return;
-              onNewChannel(n).then(() => { setMaking(false); setName(""); }, (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+              onNewChannel(n, purpose.trim()).then(() => { setMaking(false); setName(""); setPurpose(""); }, (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
             }}>
               <label htmlFor="channel-name" className="sr-only">Channel name</label>
               <input id="channel-name" placeholder="new-beers" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
+              <label htmlFor="channel-purpose" className="sr-only">What the channel is for</label>
+              <textarea id="channel-purpose" rows={3} maxLength={500} placeholder="What is it for? For example: add a new beer to Shopify and the POS." value={purpose} onChange={(e) => setPurpose(e.target.value)} />
               <button type="submit" className="btn primary">Make</button>
               {err && <div className="error-line">{err}</div>}
             </form>
           )}
           {channels.length === 0 && !making && <div className="empty-note">No channels yet.</div>}
           {channels.map((t) => (
-            <button key={t.id} type="button" className="row-btn thread-row" aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
+            <button key={t.id} type="button" className="row-btn thread-row" title={t.purpose} aria-current={t.id === threadId && route === "thread"} onClick={() => onThread(t.id)}>
               <span className="stack" style={{ flex: 1, gap: 2 }}>
                 <span className="meta" style={{ color: "var(--text)", fontSize: 13 }}># {t.title}</span>
                 <span className="meta" style={{ color: "var(--faint)" }}>{t.members?.length ?? 0} member{(t.members?.length ?? 0) === 1 ? "" : "s"} · {ago(Math.max(t.updatedAt, t.serverAt ?? 0), now)}</span>

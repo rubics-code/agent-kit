@@ -36,19 +36,20 @@ func (a *Agent) speakerOf(r *http.Request) (email, role string) {
 	return email, a.access.role(r.Context(), email)
 }
 
-// createChannel answers POST /kit/channels {"title", "members"}.
+// createChannel answers POST /kit/channels {"title", "purpose", "members"}.
 func (a *Agent) createChannel(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title   string   `json:"title"`
+		Purpose string   `json:"purpose"`
 		Members []string `json:"members"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&body); err != nil {
-		http.Error(w, `send {"title": "...", "members": ["..."]}`, http.StatusBadRequest)
+		http.Error(w, `send {"title": "...", "purpose": "...", "members": ["..."]}`, http.StatusBadRequest)
 		return
 	}
 	who, _ := a.speakerOf(r)
 	id := uuid.NewString()
-	t, err := a.threads.CreateChannel(r.Context(), a.appName, id, body.Title, who, body.Members)
+	t, err := a.threads.CreateChannel(r.Context(), a.appName, id, body.Title, body.Purpose, who, body.Members)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

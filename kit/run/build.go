@@ -349,13 +349,22 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		return b.String()
 	}
 	brief := a.Briefing
+	// The date, the memory and, in a channel, its name, purpose and members.
+	dateAndMemory := tokens.DateAndMemory(cfg.Now, memText)
+	turnContext := func(ctx agent.Context) string {
+		text := dateAndMemory(ctx)
+		if about := a.threads.About(ctx, ctx.UserID(), ctx.SessionID()); about != "" {
+			text += "\n\n" + about
+		}
+		return text
+	}
 	ag, err := llmagent.New(llmagent.Config{
 		Name:                 strings.ReplaceAll(strings.ToLower(cfg.Name), " ", "_"),
 		Description:          cfg.Description,
 		Model:                m,
 		InstructionProvider:  func(agent.ReadonlyContext) (string, error) { return brief, nil },
 		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{inbox.DecisionReply(), approval.CleanHistory(), tokens.StablePrefix(tokens.DateAndMemory(cfg.Now, memText))},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{inbox.DecisionReply(), approval.CleanHistory(), tokens.StablePrefix(turnContext)},
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{approval.FalseClaimCheck()},
 		BeforeToolCallbacks:  beforeTool,
 	})

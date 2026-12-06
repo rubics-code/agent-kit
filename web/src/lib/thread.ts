@@ -38,6 +38,7 @@ export type Thread = {
   serverAt?: number; // when the server's copy last changed
   kind?: "chat" | "channel";
   members?: string[];
+  purpose?: string; // a channel: what the team uses it for
 };
 
 export function newThread(id: string, agentId: string, now: number): Thread {
