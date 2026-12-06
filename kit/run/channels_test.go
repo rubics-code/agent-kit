@@ -2,9 +2,12 @@ package run
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/adk/v2/session"
 
 	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/threads"
@@ -118,5 +121,56 @@ func TestABrewersRequestInAChannelWaitsForAnOwner(t *testing.T) {
 	got, _ := a.inbox.Get(t.Context(), qs[0].ID)
 	if got.State != inbox.Approved || got.DecidedBy != "owner@example.com" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A channel runs for months. Its older messages become a summary, but a
+// request that waits for an owner still works, and the console still shows
+// each message.
+func TestALongChannelKeepsAWaitingRequest(t *testing.T) {
+	n := &notebook{}
+	a, ft := inboxAgentWith(t, n, 50) // the fake model reports 100 prompt tokens
+	owner, brewer := as(t, ft, "owner@example.com"), as(t, ft, "brewer@example.com")
+	ch := newChannel(t, a, owner, `{"title":"New beers","members":["brewer@example.com"]}`)
+	post(t, a, brewer, ch.ID, "Write a note called Plants with the text: water.")
+	var items []threads.Item
+	for i := range 8 {
+		var code int
+		code, items = post(t, a, owner, ch.ID, fmt.Sprintf("hello %d", i))
+		if code != 200 {
+			t.Fatalf("post %d: %d", i, code)
+		}
+	}
+	s, err := a.Sessions.Get(t.Context(), &session.GetRequest{AppName: a.appName, UserID: threads.ChannelUser(ch.ID), SessionID: ch.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summaries int
+	for ev := range s.Session.Events().All() {
+		if c := ev.Actions.Compaction; c != nil {
+			summaries++
+			if c.CompactedContent == nil || len(c.CompactedContent.Parts) == 0 || c.CompactedContent.Parts[0].Text != "Summary of the earlier messages." {
+				t.Fatalf("the summary must come from the team summarizer: %+v", c.CompactedContent)
+			}
+		}
+	}
+	if summaries == 0 {
+		t.Fatal("a long channel must have a summary of its older messages")
+	}
+	var users int
+	for _, it := range items {
+		if it.Kind == "user" {
+			users++
+		}
+		if it.Kind == "agent" && strings.Contains(it.Text, "Summary of the earlier messages") {
+			t.Fatalf("the console must not show the summary as a message: %+v", it)
+		}
+	}
+	if users != 9 {
+		t.Fatalf("the console shows each message of the channel, got %d: %+v", users, items)
+	}
+	q := pendingOne(t, a)
+	if code, body := decideAs(a, owner, q.ID, true); code != 200 || len(n.writes) != 1 {
+		t.Fatalf("the owner's approval after the summary: %d %s %v", code, body, n.writes)
 	}
 }

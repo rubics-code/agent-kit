@@ -3,6 +3,7 @@ package tokens
 import (
 	"context"
 	"io"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/genai"
+
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
 	"google.golang.org/adk/v2/model"
+	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool"
 	"google.golang.org/adk/v2/tool/functiontool"
 
@@ -111,9 +115,46 @@ func TestToolSearchSendsOnlyTheCoreToolsAndTheSearch(t *testing.T) {
 }
 
 func TestTheCompactionDefaultsAreValid(t *testing.T) {
-	c, err := Compaction(0, 0)
-	if err != nil || c.TokenThreshold != 24000 || c.EventRetentionSize != 12 {
+	c, err := Compaction(0, 0, nil)
+	if err != nil || c.TokenThreshold != 24000 || c.EventRetentionSize != 12 || c.Summarizer != nil {
 		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+// promptModel keeps the last prompt and answers with a fixed summary.
+type promptModel struct{ prompt string }
+
+func (m *promptModel) Name() string { return "prompt" }
+func (m *promptModel) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	for _, c := range req.Contents {
+		for _, p := range c.Parts {
+			m.prompt += p.Text
+		}
+	}
+	return func(yield func(*model.LLMResponse, error) bool) {
+		yield(&model.LLMResponse{Content: genai.NewContentFromText("Summary.", genai.RoleModel), TurnComplete: true}, nil)
+	}
+}
+
+func TestTheTeamSummaryKeepsWhoWroteEachMessage(t *testing.T) {
+	m := &promptModel{}
+	c, err := Compaction(0, 0, m)
+	if err != nil || c.Summarizer == nil {
+		t.Fatalf("%+v %v", c, err)
+	}
+	events := []*session.Event{
+		{Author: "user", LLMResponse: model.LLMResponse{Content: genai.NewContentFromText("From brewer@example.com (brewer): Add the beer Night Swim, 5.2%.", genai.RoleUser)}},
+		{Author: "agent", LLMResponse: model.LLMResponse{Content: genai.NewContentFromText("The card waits for an owner.", genai.RoleModel)}},
+		{Author: "user", LLMResponse: model.LLMResponse{Content: genai.NewContentFromText("From owner@example.com (owner): Make it cans online only.", genai.RoleUser)}},
+	}
+	res, err := c.Summarizer.SummarizeEvents(t.Context(), events)
+	if err != nil || res.Content == nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	for _, want := range []string{TeamSummaryLead, "Never join two people", "brewer@example.com (brewer): Add the beer Night Swim, 5.2%.", "owner@example.com (owner): Make it cans online only."} {
+		if !strings.Contains(m.prompt, want) {
+			t.Errorf("the summary prompt has no %q:\n%s", want, m.prompt)
+		}
 	}
 }
 

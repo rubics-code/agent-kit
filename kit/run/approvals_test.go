@@ -16,8 +16,15 @@ import (
 // an owner may approve it.
 func inboxAgent(t *testing.T, n *notebook) (*Agent, *fakeTeam) {
 	t.Helper()
+	return inboxAgentWith(t, n, 0)
+}
+
+// inboxAgentWith is inboxAgent with a compaction threshold in tokens.
+func inboxAgentWith(t *testing.T, n *notebook, compactAt int) (*Agent, *fakeTeam) {
+	t.Helper()
 	ft := newFakeTeam(t)
 	cfg := config(t, n)
+	cfg.CompactAt = compactAt
 	cfg.Addr = "0.0.0.0:4141"
 	cfg.Origins = nil
 	cfg.HTTPClient = ft.client()
