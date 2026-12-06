@@ -122,6 +122,30 @@ export async function addMember(agent: Agent, id: string, email: string, pageOri
   return ((await res.json()) as { thread: ServerThread }).thread;
 }
 
+// Member is one member of a channel, with the name and the role.
+export type Member = { email: string; name?: string; role?: string; approves?: string[]; approvesAll?: boolean };
+
+export async function fetchMembers(agent: Agent, id: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<Member[]> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/members`, pageOrigin));
+  if (!res.ok) throw new Error(`the members answered ${res.status}`);
+  return ((await res.json()) as { members?: Member[] }).members ?? [];
+}
+
+export async function removeMember(agent: Agent, id: string, email: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<void> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/members/${encodeURIComponent(email)}`, pageOrigin), { method: "DELETE" });
+  if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
+}
+
+// displayName is a member's name, or a name from the email.
+export function displayName(m: Member): string {
+  return m.name || shortName(m.email);
+}
+
+// toolWords says a tool name in words: "shopify_set_stock" → "shopify set stock".
+export function toolWords(name: string): string {
+  return name.replace(/_/g, " ");
+}
+
 // shortName is the part of an email before the @, for an author's name.
 export function shortName(email: string): string {
   const n = email.split("@")[0] ?? email;

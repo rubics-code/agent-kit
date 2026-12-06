@@ -286,3 +286,12 @@ a:hover { color: #f7a9b0; }
 .new-channel textarea, .purpose-form textarea { flex: 1 1 100%; min-width: 0; background: var(--raised); color: var(--text); border: 1px solid var(--line-field); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 16px; resize: vertical; }
 .purpose-form { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid var(--line, #2a2d34); }
 .channel-purpose { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--muted, var(--faint)); }
+
+.members-panel { padding: 12px 16px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 10px; max-height: 50vh; overflow-y: auto; }
+.members-head { display: flex; align-items: center; justify-content: space-between; }
+.members-head h2 { margin: 0; }
+.members-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.member-row { display: flex; align-items: flex-start; gap: 10px; }
+.member-row .meta { white-space: normal; overflow-wrap: anywhere; }
+.role-tag { margin-left: 8px; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line-field); color: var(--muted); }
+.name-input { width: 100%; min-width: 90px; background: var(--raised); color: var(--text); border: 1px solid var(--line-field); border-radius: 8px; height: 32px; padding: 0 8px; font: inherit; font-size: 16px; }

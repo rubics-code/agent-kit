@@ -1,9 +1,11 @@
 package run
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/threads"
+	"github.com/rubics-code/agent-kit/kit/users"
 )
 
 // channelLocks lets one run at a time use a channel's session.
@@ -144,4 +147,69 @@ func (a *Agent) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Member is one member of a channel, as the members panel shows it.
+type Member struct {
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
+	Role  string `json:"role,omitempty"`
+	// Approves are the write tools for which the member's role approves the
+	// request of another person. ApprovesAll is true for the admin.
+	Approves    []string `json:"approves,omitempty"`
+	ApprovesAll bool     `json:"approvesAll,omitempty"`
+}
+
+// channelMembers answers GET /kit/channels/{id}/members for a member: each
+// member with the name, the role, and the requests that they may approve.
+func (a *Agent) channelMembers(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.channelOf(w, r)
+	if !ok {
+		return
+	}
+	out := make([]Member, 0, len(t.Members))
+	for _, email := range t.Members {
+		m := Member{Email: email}
+		if a.access != nil {
+			if u, known, err := a.access.users.Get(r.Context(), email); err == nil && known {
+				m.Name, m.Role = u.Name, u.Role
+			}
+			m.Approves, m.ApprovesAll = a.approvesFor(m.Role)
+		}
+		out = append(out, m)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": out})
+}
+
+// approvesFor gives the write tools for which role approves the request of
+// another person: the tools whose rules name the role as an approver.
+func (a *Agent) approvesFor(role string) ([]string, bool) {
+	rules := a.access.rules
+	if role == "" {
+		return nil, false
+	}
+	if role == rules.Admin() {
+		return nil, true
+	}
+	var out []string
+	for _, t := range a.Tools {
+		if a.writes[t] && slices.Contains(rules.Approvers(t, a.access.groupOf[t]), role) {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out, false
+}
+
+// memberLabel names a channel member for the agent, with the name and the
+// role when the agent knows them.
+func (a *Agent) memberLabel(ctx context.Context, email string) string {
+	if a.access == nil {
+		return email
+	}
+	u, known, err := a.access.users.Get(ctx, email)
+	if err != nil || !known {
+		return email
+	}
+	return users.Label(u)
 }

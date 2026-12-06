@@ -219,7 +219,7 @@ func TestAChannelHasAPurposeThatTheAgentGets(t *testing.T) {
 	}
 
 	post(t, a, brewer, ch.ID, "hello")
-	for _, want := range []string{"team channel #new-beers", "The purpose of the channel: Add a new beer to Shopify and the POS.", "brewer@example.com, owner@example.com"} {
+	for _, want := range []string{"team channel #new-beers", "The purpose of the channel: Add a new beer to Shopify and the POS.", "brewer@example.com (brewer), owner@example.com (owner)"} {
 		if !strings.Contains(m.last(), want) {
 			t.Fatalf("the agent must get %q:\n%s", want, m.last())
 		}
@@ -237,5 +237,43 @@ func TestAChannelHasAPurposeThatTheAgentGets(t *testing.T) {
 	long := strings.Repeat("a", threads.MaxPurpose+1)
 	if w := do(a.Handler, "PATCH", "/kit/threads/"+ch.ID, strings.NewReader(`{"purpose":"`+long+`"}`), jsonAs(brewer)); w.Code != 400 {
 		t.Fatalf("a purpose that is too long: %d", w.Code)
+	}
+}
+
+func TestTheMembersOfAChannelHaveNamesRolesAndApprovals(t *testing.T) {
+	m := &seenModel{}
+	a, ft := inboxAgentWith(t, &notebook{}, func(c *Config) { c.LLM = m })
+	owner, brewer, admin := as(t, ft, "owner@example.com"), as(t, ft, "brewer@example.com"), as(t, ft, "greg@example.com")
+	ch := newChannel(t, a, owner, `{"title":"new-beers","members":["brewer@example.com","greg@example.com"]}`)
+
+	if w := do(a.Handler, "POST", "/kit/people", strings.NewReader(`{"email":"owner@example.com","name":"  Olive  "}`), jsonAs(brewer)); w.Code != 403 {
+		t.Fatalf("only the admin names a person: %d", w.Code)
+	}
+	if w := do(a.Handler, "POST", "/kit/people", strings.NewReader(`{"email":"owner@example.com","name":"  Olive  "}`), jsonAs(admin)); w.Code != 200 || !strings.Contains(w.Body.String(), `"name":"Olive","role":"owner"`) {
+		t.Fatalf("the admin names a person and keeps the role: %d %s", w.Code, w.Body)
+	}
+
+	w := do(a.Handler, "GET", "/kit/channels/"+ch.ID+"/members", nil, brewer)
+	var got struct {
+		Members []Member `json:"members"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	want := []Member{
+		{Email: "brewer@example.com", Role: "brewer"},
+		{Email: "greg@example.com", Role: "admin", ApprovesAll: true},
+		{Email: "owner@example.com", Name: "Olive", Role: "owner", Approves: []string{"write_note"}},
+	}
+	if fmt.Sprint(got.Members) != fmt.Sprint(want) {
+		t.Fatalf("members:\n got %+v\nwant %+v", got.Members, want)
+	}
+	if w := do(a.Handler, "GET", "/kit/channels/"+ch.ID+"/members", nil, as(t, ft, "stranger@example.com")); w.Code == 200 {
+		t.Fatalf("a person who is not a member must not see the members: %d", w.Code)
+	}
+
+	post(t, a, brewer, ch.ID, "hello")
+	if !strings.Contains(m.last(), "Olive (owner@example.com, owner)") {
+		t.Fatalf("the agent gets the member's name:\n%s", m.last())
 	}
 }

@@ -17,7 +17,7 @@ export async function fetchInfo(base: string, fetchFn: typeof fetch = (...a) => 
   return (await res.json()) as Info;
 }
 
-export type Person = { email: string; role: string; createdAt: string; updatedAt: string };
+export type Person = { email: string; name?: string; role: string; createdAt: string; updatedAt: string };
 export type Rights = { use: boolean; approve: boolean };
 export type ToolRights = { name: string; write?: boolean; group?: string; roles: Record<string, Rights> };
 export type People = { users: Person[]; roles: string[]; admin?: string; tools: ToolRights[]; you?: string };
@@ -33,6 +33,16 @@ export async function putPerson(agent: Agent, email: string, role: string, pageO
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, role }),
+  });
+  if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
+}
+
+// setName gives a person a display name. "" removes it.
+export async function setName(agent: Agent, email: string, name: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<void> {
+  const res = await fetchFn(kitURL(agent, "/kit/people", pageOrigin), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, name }),
   });
   if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
 }
