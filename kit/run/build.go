@@ -381,7 +381,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	}
 	var comp *compaction.Config
 	if cfg.CompactAt >= 0 {
-		if comp, err = tokens.Compaction(cfg.CompactAt, 0); err != nil {
+		if comp, err = tokens.Compaction(cfg.CompactAt, 0, m); err != nil {
 			return err
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rubics-code/agent-kit/kit/tokens"
 	"iter"
 	"regexp"
 	"strings"
@@ -49,6 +50,9 @@ func Reply(req *model.LLMRequest) *genai.Content {
 		said += p.Text
 	}
 	said = strings.TrimSpace(said)
+	if strings.HasPrefix(said, tokens.TeamSummaryLead) {
+		return text("Summary of the earlier messages.")
+	}
 	switch m := writeRe.FindStringSubmatch(said); {
 	case m != nil:
 		return call("write_note", map[string]any{"title": strings.TrimSpace(m[1]), "body": strings.TrimSpace(strings.TrimSuffix(m[2], "."))})

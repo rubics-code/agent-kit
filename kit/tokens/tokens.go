@@ -93,8 +93,9 @@ func OnDemand(all []tool.Tool, core []string, search bool) ([]tool.Toolset, erro
 
 // Compaction is the Kit's default: when a prompt reaches the token threshold,
 // everything but the last events becomes a summary. Tail retention bounds the
-// prompt; a sliding window alone only makes it smaller by a factor.
-func Compaction(threshold, keep int) (*compaction.Config, error) {
+// prompt; a sliding window alone only makes it smaller by a factor. With a
+// model, the summary is a TeamSummarizer; with nil, ADK's default.
+func Compaction(threshold, keep int, m model.LLM) (*compaction.Config, error) {
 	if threshold <= 0 {
 		threshold = 24000
 	}
@@ -102,5 +103,43 @@ func Compaction(threshold, keep int) (*compaction.Config, error) {
 		keep = 12
 	}
 	c := &compaction.Config{TokenThreshold: threshold, EventRetentionSize: keep}
+	if m != nil {
+		s, err := TeamSummarizer(m)
+		if err != nil {
+			return nil, err
+		}
+		c.Summarizer = s
+	}
 	return c, c.Validate()
+}
+
+// TeamSummaryLead starts the prompt of a TeamSummarizer.
+const TeamSummaryLead = "This is a conversation between people on a team and an AI agent."
+
+// teamSummaryPrompt is ADK's default summary prompt, changed for a channel. A
+// channel runs for months with several people in it. ADK's prompt speaks of
+// "the user", so a summary can join the owner and the brewer into one person,
+// and then the agent no longer knows who asked for what.
+const teamSummaryPrompt = TeamSummaryLead +
+	" It can be a channel with several people or a personal chat with one person." +
+	` In a channel, each message from a person starts with "From <email> (<role>):".` +
+	" The history can start with an earlier summary. Write a summary of it for the agent.\n" +
+	"RULES:\n" +
+	`1. At the top, write the language of the conversation, for example "Language: English".\n` +
+	"2. Keep the author of each request, decision and fact: write the email and the role." +
+	` Never join two people into "the user".\n` +
+	"3. List each open request: what was asked, by whom, and if it waits for an approval." +
+	" Do not say that a person approved or rejected a request if the history does not show the decision.\n" +
+	"4. List the exact names of the tools that the agent called.\n" +
+	`5. Keep a section "Durable facts" with each concrete detail that a person gave:` +
+	" names, SKUs, counts, ABV, dates, prices, the options that they chose, and their reasons." +
+	" Copy each one verbatim. Carry forward each durable fact of an earlier summary without a change," +
+	" also when it is old. Never drop or make general a durable fact. Drop narrative instead.\n" +
+	"Keep the rest of the summary short.\n\n" + compaction.ConversationHistoryPlaceholder
+
+// TeamSummarizer summarizes the older part of a conversation with the names
+// of the people who wrote it. A summary that takes too long stops after a
+// minute; the turn then goes on with the full history.
+func TeamSummarizer(m model.LLM) (*compaction.LLMSummarizer, error) {
+	return compaction.NewLLMSummarizer(compaction.LLMSummarizerConfig{Model: m, PromptTemplate: teamSummaryPrompt, Timeout: time.Minute})
 }
