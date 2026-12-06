@@ -290,8 +290,9 @@ func (s *Store) Update(ctx context.Context, user, id string, c Change) (Thread, 
 
 // About tells the agent which channel a turn is in: its name, its purpose and
 // its members. It is "" for a chat. It goes in the turn's context, not in
-// the session, so a new purpose counts from the next turn.
-func (s *Store) About(ctx context.Context, user, session string) string {
+// the session, so a new purpose counts from the next turn. label names a
+// member, for example with the name and the role; nil gives the email.
+func (s *Store) About(ctx context.Context, user, session string, label func(email string) string) string {
 	id, ok := strings.CutPrefix(user, ChannelUser(""))
 	if !ok || id != session {
 		return ""
@@ -310,7 +311,14 @@ func (s *Store) About(ctx context.Context, user, session string) string {
 		b.WriteString(" Help with this purpose. Use its steps without more explanation.")
 	}
 	if len(t.Members) > 0 {
-		fmt.Fprintf(&b, " Its members: %s.", strings.Join(t.Members, ", "))
+		names := make([]string, len(t.Members))
+		for i, m := range t.Members {
+			names[i] = m
+			if label != nil {
+				names[i] = label(m)
+			}
+		}
+		fmt.Fprintf(&b, " Its members: %s. Call a member by their name when it is given.", strings.Join(names, ", "))
 	}
 	return b.String()
 }

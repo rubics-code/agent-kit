@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Agent } from "../lib/storage";
-import { area, fetchPeople, putPerson, removePerson, rightsText, type People as PeopleData } from "../lib/people";
+import { area, fetchPeople, putPerson, removePerson, rightsText, setName, type People as PeopleData } from "../lib/people";
 import { IconMenu } from "./icons";
 
 // People is the admin's page: who may use the agent, and what each role
@@ -56,11 +56,20 @@ export function People({ agent, onMenu }: { agent: Agent; onMenu: () => void }) 
           <h2 className="side-label">People</h2>
           <div className="table-box">
             <table className="people-table">
-              <thead><tr><th>Email</th><th>Role</th><th><span className="sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th>Email</th><th>Name</th><th>Role</th><th><span className="sr-only">Actions</span></th></tr></thead>
               <tbody>
                 {(data?.users ?? []).map((u) => (
                   <tr key={u.email}>
                     <td>{u.email}{u.email === data?.you ? " (you)" : ""}</td>
+                    <td>
+                      <label className="sr-only" htmlFor={`name-${u.email}`}>Name of {u.email}</label>
+                      <input id={`name-${u.email}`} className="name-input" key={u.name ?? ""} defaultValue={u.name ?? ""} placeholder="Name" maxLength={60} disabled={busy}
+                        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                        onBlur={(e) => {
+                          const n = e.target.value.trim();
+                          if (n !== (u.name ?? "")) void act(() => setName(agent, u.email, n, location.origin));
+                        }} />
+                    </td>
                     <td>
                       <label className="sr-only" htmlFor={`role-${u.email}`}>Role of {u.email}</label>
                       <select id={`role-${u.email}`} value={u.role} disabled={busy}

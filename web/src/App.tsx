@@ -53,6 +53,7 @@ export function App() {
               return r ? { mayApprove: r.mayApprove, waitsFor: r.waitsFor, mine: r.mine } : undefined;
             },
             addMember: c.thread?.kind === "channel" ? (email) => c.addToChannel(c.thread!.id, email) : undefined,
+            removeMember: c.thread?.kind === "channel" ? (email) => c.removeFromChannel(c.thread!.id, email) : undefined,
           }}
           onRename={c.thread ? (title) => c.renameThread(c.thread!.id, title) : undefined}
           onPin={c.thread ? (p) => c.pinThread(c.thread!.id, p) : undefined}

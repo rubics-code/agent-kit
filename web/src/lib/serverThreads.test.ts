@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { merge, stale } from "./serverThreads";
+import { displayName, merge, stale, toolWords } from "./serverThreads";
 import type { Thread } from "./thread";
 
 describe("server threads", () => {
@@ -36,5 +36,11 @@ describe("server threads", () => {
       { id: "d", kind: "channel", title: "cold-room", purpose: "Count the kegs.", pinned: false, createdAt: "", updatedAt: new Date(10_000).toISOString() },
     ], "x");
     expect(out.map((t) => t.purpose)).toEqual(["Add a new beer to Shopify and the POS.", "Count the kegs."]);
+  });
+
+  it("names a member by the name, or by the email", () => {
+    expect(displayName({ email: "matt@example.com", name: "Matt" })).toBe("Matt");
+    expect(displayName({ email: "gregoryconnolly@example.com" })).toBe("Gregoryconnolly");
+    expect(toolWords("shopify_set_stock")).toBe("shopify set stock");
   });
 });

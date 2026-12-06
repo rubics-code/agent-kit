@@ -353,7 +353,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	dateAndMemory := tokens.DateAndMemory(cfg.Now, memText)
 	turnContext := func(ctx agent.Context) string {
 		text := dateAndMemory(ctx)
-		if about := a.threads.About(ctx, ctx.UserID(), ctx.SessionID()); about != "" {
+		if about := a.threads.About(ctx, ctx.UserID(), ctx.SessionID(), func(e string) string { return a.memberLabel(ctx, e) }); about != "" {
 			text += "\n\n" + about
 		}
 		return text
@@ -444,6 +444,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.HandleFunc("GET /kit/threads/{id}/messages", a.threadMessages)
 	mux.HandleFunc("POST /kit/channels", a.createChannel)
 	mux.HandleFunc("POST /kit/channels/{id}/messages", a.postToChannel)
+	mux.HandleFunc("GET /kit/channels/{id}/members", a.channelMembers)
 	mux.HandleFunc("POST /kit/channels/{id}/members", a.addMember)
 	mux.HandleFunc("DELETE /kit/channels/{id}/members/{email}", a.removeMember)
 	mux.HandleFunc("GET /kit/people", a.people)
