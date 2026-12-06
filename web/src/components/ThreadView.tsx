@@ -21,7 +21,7 @@ export type ThreadActions = {
   addMember?: (email: string) => Promise<void>;
 };
 
-export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onPin }: {
+export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onPin, onPurpose }: {
   agent: Agent;
   thread?: Thread;
   busy: boolean;
@@ -29,12 +29,15 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
   actions: ThreadActions;
   onRename?: (title: string) => Promise<void>;
   onPin?: (pinned: boolean) => Promise<void>;
+  onPurpose?: (purpose: string) => Promise<void>;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState("");
   const [err, setErr] = useState<string>();
   const [adding, setAdding] = useState(false);
   const [member, setMember] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [purpose, setPurpose] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread?.items.length, thread?.streaming]);
   const color = agentColor(agent.id);
@@ -65,6 +68,7 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
             <span className="top-title">{thread?.title ?? "New thread"}</span>
           )}
           <span className="meta">{err ?? (thread?.kind === "channel" ? `Channel · ${(thread.members ?? []).map(shortName).join(", ")} and ${agent.name}` : `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`)}</span>
+          {thread?.kind === "channel" && thread.purpose && !editing && <span className="meta channel-purpose">{thread.purpose}</span>}
           {adding && (
             <form className="rename" onSubmit={(e) => {
               e.preventDefault();
@@ -79,18 +83,39 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
             </form>
           )}
         </div>
-        {thread && thread.items.length > 0 && !renaming && onRename && onPin && (
+        {thread && (thread.items.length > 0 || thread.kind === "channel") && !renaming && !editing && onRename && onPin && (
           <div className="thread-actions">
             {thread.kind === "channel" && actions.addMember && <button type="button" className="btn" onClick={() => { setAdding(true); setErr(undefined); }}>Add people</button>}
+            {thread.kind === "channel" && onPurpose && <button type="button" className="btn" onClick={() => { setPurpose(thread.purpose ?? ""); setEditing(true); setErr(undefined); }}>{thread.purpose ? "Edit purpose" : "Add purpose"}</button>}
             <button type="button" className="btn" onClick={() => { setTitle(thread.title); setRenaming(true); setErr(undefined); }}>Rename</button>
             <button type="button" className="btn" onClick={() => { onPin(!thread.pinned).catch((x: unknown) => setErr(x instanceof Error ? x.message : String(x))); }}>{thread.pinned ? "Unpin" : "Pin"}</button>
           </div>
         )}
       </header>
+        {editing && (
+          <form className="purpose-form" onSubmit={(e) => {
+            e.preventDefault();
+            if (!onPurpose) return;
+            onPurpose(purpose.trim()).then(() => setEditing(false), (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+          }}>
+            <label htmlFor="channel-purpose-edit" className="sr-only">What the channel is for</label>
+            <textarea id="channel-purpose-edit" rows={3} maxLength={500} placeholder="What is the channel for?" value={purpose} autoFocus onChange={(e) => setPurpose(e.target.value)} />
+            <button type="submit" className="btn primary">Save</button>
+            <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
+          </form>
+        )}
 
       <div className="scroll">
         <div className="column" aria-live="polite">
-          {items.length === 0 && !busy && <div className="blank">Ask {agent.name} something to start the thread.</div>}
+          {items.length === 0 && !busy && (thread?.kind === "channel" ? (
+            <div className="blank">
+              <div className="channel-intro">
+                <strong># {thread.title}</strong>
+                <p>{thread.purpose || "This channel has no purpose yet. Use “Add purpose” to tell the team and the agent what it is for."}</p>
+                <p>Ask {agent.name} something to start the channel.</p>
+              </div>
+            </div>
+          ) : <div className="blank">Ask {agent.name} something to start the thread.</div>)}
           {items.length > 0 && <div className="day">{new Date(items[0]!.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}, {clock(items[0]!.at)}</div>}
           {group(items).map((g, i) =>
             g.who === "user" ? (

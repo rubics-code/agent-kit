@@ -29,4 +29,12 @@ describe("server threads", () => {
     ], "x");
     expect(out.map((t) => t.id)).toEqual(["fresh", "other", "mine"]);
   });
+
+  it("keeps a channel's purpose from the server", () => {
+    const out = merge([{ ...local, id: "c", kind: "channel", serverAt: 10_000, purpose: "Old" }], [
+      { id: "c", kind: "channel", title: "new-beers", purpose: "Add a new beer to Shopify and the POS.", pinned: false, createdAt: "", updatedAt: new Date(10_000).toISOString() },
+      { id: "d", kind: "channel", title: "cold-room", purpose: "Count the kegs.", pinned: false, createdAt: "", updatedAt: new Date(10_000).toISOString() },
+    ], "x");
+    expect(out.map((t) => t.purpose)).toEqual(["Add a new beer to Shopify and the POS.", "Count the kegs."]);
+  });
 });

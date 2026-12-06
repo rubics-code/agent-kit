@@ -4,7 +4,7 @@ import type { Agent } from "./storage";
 import { kitURL } from "./dashboard";
 import type { Item, Thread } from "./thread";
 
-export type ServerThread = { id: string; kind: string; title: string; pinned: boolean; members?: string[]; createdAt: string; updatedAt: string };
+export type ServerThread = { id: string; kind: string; title: string; purpose?: string; pinned: boolean; members?: string[]; createdAt: string; updatedAt: string };
 
 type ServerItem = {
   kind: "user" | "agent" | "tool" | "approval";
@@ -26,7 +26,7 @@ export async function fetchThreads(agent: Agent, pageOrigin: string, fetchFn: ty
   return ((await res.json()) as { threads?: ServerThread[] }).threads ?? [];
 }
 
-export async function patchThread(agent: Agent, id: string, change: { title?: string; pinned?: boolean }, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+export async function patchThread(agent: Agent, id: string, change: { title?: string; pinned?: boolean; purpose?: string }, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
   const res = await fetchFn(kitURL(agent, `/kit/threads/${encodeURIComponent(id)}`, pageOrigin), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -71,11 +71,11 @@ export function merge(local: Thread[], server: ServerThread[], agentId: string):
     const t = byId.get(s.id);
     const updated = Date.parse(s.updatedAt);
     if (!t) {
-      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members });
+      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose });
       continue;
     }
     const i = out.indexOf(t);
-    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members };
+    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose };
   }
   return out;
 }
@@ -91,11 +91,11 @@ function kindOf(s: ServerThread): "chat" | "channel" {
 }
 
 // A channel: a team's shared conversation with the agent.
-export async function createChannel(agent: Agent, title: string, members: string[], pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+export async function createChannel(agent: Agent, title: string, purpose: string, members: string[], pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
   const res = await fetchFn(kitURL(agent, "/kit/channels", pageOrigin), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, members }),
+    body: JSON.stringify({ title, purpose, members }),
   });
   if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
   return ((await res.json()) as { thread: ServerThread }).thread;

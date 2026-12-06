@@ -334,9 +334,9 @@ export function useConsole() {
   }, [agent, channelOpen, busy, update]);
 
   const newChannel = useCallback(
-    async (title: string, members: string[]) => {
+    async (title: string, purpose: string, members: string[]) => {
       if (!agent) return;
-      const s = await createChannel(agent, title, members, location.origin);
+      const s = await createChannel(agent, title, purpose, members, location.origin);
       setThreads((list) => merge(list, [s], agent.id));
       location.hash = `#/t/${s.id}`;
     },
@@ -357,6 +357,15 @@ export function useConsole() {
       if (!agent) return;
       const s = await patchThread(agent, id, { title }, location.origin);
       update(id, (t) => ({ ...t, title: s.title }));
+    },
+    [agent, update],
+  );
+
+  const setPurpose = useCallback(
+    async (id: string, purpose: string) => {
+      if (!agent) return;
+      const s = await patchThread(agent, id, { purpose }, location.origin);
+      update(id, (t) => ({ ...t, purpose: s.purpose }));
     },
     [agent, update],
   );
@@ -384,7 +393,7 @@ export function useConsole() {
     [agent, update, refreshInbox],
   );
 
-  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, newChannel, addToChannel };
+  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, setPurpose, newChannel, addToChannel };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.

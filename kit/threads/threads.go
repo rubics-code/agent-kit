@@ -6,6 +6,7 @@ package threads
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ type row struct {
 	App       string
 	Kind      string
 	Title     string
+	Purpose   string
 	Pinned    bool
 	CreatedAt time.Time `gorm:"autoCreateTime:false"`
 	UpdatedAt time.Time `gorm:"index;autoUpdateTime:false"`
@@ -54,6 +56,7 @@ type Thread struct {
 	UserID    string    `json:"-"`
 	Kind      string    `json:"kind"`
 	Title     string    `json:"title"`
+	Purpose   string    `json:"purpose,omitempty"` // a channel: what the team uses it for
 	Pinned    bool      `json:"pinned"`
 	Members   []string  `json:"members,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -61,7 +64,7 @@ type Thread struct {
 }
 
 func (r row) thread() Thread {
-	return Thread{ID: r.ID, UserID: r.UserID, Kind: r.Kind, Title: r.Title, Pinned: r.Pinned, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return Thread{ID: r.ID, UserID: r.UserID, Kind: r.Kind, Title: r.Title, Purpose: r.Purpose, Pinned: r.Pinned, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Store keeps the threads in SQL.
@@ -75,6 +78,20 @@ func New(db *gorm.DB) (*Store, error) {
 		return nil, err
 	}
 	return &Store{db: db, now: func() time.Time { return time.Now().UTC() }}, nil
+}
+
+// MaxPurpose is the most characters in a channel's purpose. The purpose goes
+// in each prompt of the channel, so it stays short.
+const MaxPurpose = 500
+
+// PurposeFrom cleans a channel's purpose: one paragraph, at most MaxPurpose
+// characters.
+func PurposeFrom(text string) (string, error) {
+	p := strings.Join(strings.Fields(text), " ")
+	if n := utf8.RuneCountInString(p); n > MaxPurpose {
+		return "", fmt.Errorf("a purpose has at most %d characters, not %d", MaxPurpose, n)
+	}
+	return p, nil
 }
 
 // TitleFrom makes a title from a person's first message.
@@ -164,14 +181,18 @@ func (s *Store) Get(ctx context.Context, user, id string) (Thread, error) {
 
 // CreateChannel makes a channel with its first members. The person who
 // makes it is a member.
-func (s *Store) CreateChannel(ctx context.Context, app, id, title, by string, members []string) (Thread, error) {
+func (s *Store) CreateChannel(ctx context.Context, app, id, title, purpose, by string, members []string) (Thread, error) {
 	title = TitleFrom(title)
 	if title == "" {
 		return Thread{}, errors.New("a channel needs a name")
 	}
+	purpose, err := PurposeFrom(purpose)
+	if err != nil {
+		return Thread{}, err
+	}
 	now := s.now()
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(&row{UserID: ChannelUser(id), ID: id, App: app, Kind: Channel, Title: title, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&row{UserID: ChannelUser(id), ID: id, App: app, Kind: Channel, Title: title, Purpose: purpose, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
 			return err
 		}
 		seen := map[string]bool{}
@@ -222,10 +243,12 @@ func (s *Store) RemoveMember(ctx context.Context, id, email string) error {
 	return s.db.WithContext(ctx).Where("channel_id = ? AND email = ?", id, strings.ToLower(strings.TrimSpace(email))).Delete(&member{}).Error
 }
 
-// Change is a rename or a pin. A nil field stays as it is.
+// Change is a rename, a pin, or a channel's new purpose. A nil field stays
+// as it is.
 type Change struct {
-	Title  *string `json:"title,omitempty"`
-	Pinned *bool   `json:"pinned,omitempty"`
+	Title   *string `json:"title,omitempty"`
+	Pinned  *bool   `json:"pinned,omitempty"`
+	Purpose *string `json:"purpose,omitempty"`
 }
 
 // Update changes a thread that the person may see. A channel's name and pin
@@ -246,10 +269,48 @@ func (s *Store) Update(ctx context.Context, user, id string, c Change) (Thread, 
 	if c.Pinned != nil {
 		set["pinned"] = *c.Pinned
 	}
+	if c.Purpose != nil {
+		if t.Kind != Channel {
+			return Thread{}, errors.New("only a channel has a purpose")
+		}
+		p, err := PurposeFrom(*c.Purpose)
+		if err != nil {
+			return Thread{}, err
+		}
+		set["purpose"] = p
+	}
 	if len(set) > 0 {
 		if err := s.db.WithContext(ctx).Model(&row{}).Where("user_id = ? AND id = ?", t.UserID, id).Updates(set).Error; err != nil {
 			return Thread{}, err
 		}
 	}
-	return s.Get(ctx, t.UserID, id)
+	// Read it again as the person: a channel's own user is not a member.
+	return s.Get(ctx, user, id)
+}
+
+// About tells the agent which channel a turn is in: its name, its purpose and
+// its members. It is "" for a chat. It goes in the turn's context, not in
+// the session, so a new purpose counts from the next turn.
+func (s *Store) About(ctx context.Context, user, session string) string {
+	id, ok := strings.CutPrefix(user, ChannelUser(""))
+	if !ok || id != session {
+		return ""
+	}
+	t, err := s.Get(ctx, "", id)
+	if err != nil || t.Kind != Channel {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "This turn is in the team channel #%s.", t.Title)
+	if t.Purpose != "" {
+		fmt.Fprintf(&b, " The purpose of the channel: %s", t.Purpose)
+		if !strings.HasSuffix(t.Purpose, ".") {
+			b.WriteString(".")
+		}
+		b.WriteString(" Help with this purpose. Use its steps without more explanation.")
+	}
+	if len(t.Members) > 0 {
+		fmt.Fprintf(&b, " Its members: %s.", strings.Join(t.Members, ", "))
+	}
+	return b.String()
 }

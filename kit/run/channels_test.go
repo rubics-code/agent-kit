@@ -1,14 +1,19 @@
 package run
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/session"
 
+	"github.com/rubics-code/agent-kit/kit/fakemodel"
 	"github.com/rubics-code/agent-kit/kit/inbox"
 	"github.com/rubics-code/agent-kit/kit/threads"
 )
@@ -129,7 +134,7 @@ func TestABrewersRequestInAChannelWaitsForAnOwner(t *testing.T) {
 // each message.
 func TestALongChannelKeepsAWaitingRequest(t *testing.T) {
 	n := &notebook{}
-	a, ft := inboxAgentWith(t, n, 50) // the fake model reports 100 prompt tokens
+	a, ft := inboxAgentWith(t, n, func(c *Config) { c.CompactAt = 50 }) // the fake model reports 100 prompt tokens
 	owner, brewer := as(t, ft, "owner@example.com"), as(t, ft, "brewer@example.com")
 	ch := newChannel(t, a, owner, `{"title":"New beers","members":["brewer@example.com"]}`)
 	post(t, a, brewer, ch.ID, "Write a note called Plants with the text: water.")
@@ -172,5 +177,65 @@ func TestALongChannelKeepsAWaitingRequest(t *testing.T) {
 	q := pendingOne(t, a)
 	if code, body := decideAs(a, owner, q.ID, true); code != 200 || len(n.writes) != 1 {
 		t.Fatalf("the owner's approval after the summary: %d %s %v", code, body, n.writes)
+	}
+}
+
+// seenModel is the fake model, and it keeps the text of each request.
+type seenModel struct {
+	fakemodel.Model
+	mu    sync.Mutex
+	texts []string
+}
+
+func (m *seenModel) GenerateContent(ctx context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
+	var b strings.Builder
+	for _, c := range req.Contents {
+		for _, p := range c.Parts {
+			b.WriteString(p.Text)
+		}
+	}
+	m.mu.Lock()
+	m.texts = append(m.texts, b.String())
+	m.mu.Unlock()
+	return m.Model.GenerateContent(ctx, req, stream)
+}
+
+func (m *seenModel) last() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.texts[len(m.texts)-1]
+}
+
+func TestAChannelHasAPurposeThatTheAgentGets(t *testing.T) {
+	m := &seenModel{}
+	a, ft := inboxAgentWith(t, &notebook{}, func(c *Config) { c.LLM = m })
+	owner, brewer := as(t, ft, "owner@example.com"), as(t, ft, "brewer@example.com")
+	ch := newChannel(t, a, owner, `{"title":"new-beers","purpose":"Add a new beer to Shopify and the POS.","members":["brewer@example.com"]}`)
+	if ch.Purpose != "Add a new beer to Shopify and the POS." {
+		t.Fatalf("%+v", ch)
+	}
+	if ts := threadsAs(t, a, brewer); len(ts) != 1 || ts[0].Purpose != ch.Purpose {
+		t.Fatalf("a member sees the purpose: %+v", ts)
+	}
+
+	post(t, a, brewer, ch.ID, "hello")
+	for _, want := range []string{"team channel #new-beers", "The purpose of the channel: Add a new beer to Shopify and the POS.", "brewer@example.com, owner@example.com"} {
+		if !strings.Contains(m.last(), want) {
+			t.Fatalf("the agent must get %q:\n%s", want, m.last())
+		}
+	}
+
+	w := do(a.Handler, "PATCH", "/kit/threads/"+ch.ID, strings.NewReader(`{"purpose":"Count the cold room.","title":"cold-room"}`), jsonAs(brewer))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"title":"cold-room"`) {
+		t.Fatalf("a member changes the purpose: %d %s", w.Code, w.Body)
+	}
+	post(t, a, brewer, ch.ID, "hello again")
+	if !strings.Contains(m.last(), "#cold-room. The purpose of the channel: Count the cold room.") || strings.Contains(m.last(), "Shopify and the POS") {
+		t.Fatalf("the agent gets the new purpose only:\n%s", m.last())
+	}
+
+	long := strings.Repeat("a", threads.MaxPurpose+1)
+	if w := do(a.Handler, "PATCH", "/kit/threads/"+ch.ID, strings.NewReader(`{"purpose":"`+long+`"}`), jsonAs(brewer)); w.Code != 400 {
+		t.Fatalf("a purpose that is too long: %d", w.Code)
 	}
 }
