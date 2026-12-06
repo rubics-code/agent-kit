@@ -19,4 +19,14 @@ describe("server threads", () => {
     expect(stale({ ...local, serverAt: 30_000 })).toBe(true);
     expect(stale(local)).toBe(false);
   });
+
+  it("drops a server thread that the server no longer sends, and keeps a new one", () => {
+    const theirs: Thread = { ...local, id: "theirs", serverAt: 10_000 };
+    const fresh: Thread = { ...local, id: "fresh" };
+    const otherAgent: Thread = { ...local, id: "other", agentId: "y", serverAt: 10_000 };
+    const out = merge([theirs, fresh, otherAgent], [
+      { id: "mine", kind: "channel", title: "new-beers", pinned: false, createdAt: "", updatedAt: new Date(10_000).toISOString() },
+    ], "x");
+    expect(out.map((t) => t.id)).toEqual(["fresh", "other", "mine"]);
+  });
 });
