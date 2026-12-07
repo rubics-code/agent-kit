@@ -57,6 +57,7 @@ func Serve(ctx context.Context, cfg Config, e credentials.Environ, in io.Reader,
 	srv := &http.Server{Handler: a.Handler, ReadHeaderTimeout: 10 * time.Second}
 	errs := make(chan error, 2)
 	go func() { errs <- srv.Serve(ln) }()
+	go a.dreamEachNight(ctx)
 
 	var on []string
 	for _, s := range a.Statuses {

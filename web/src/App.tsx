@@ -36,7 +36,6 @@ export function App() {
         onAgent={c.selectAgent}
         onThread={(id) => (location.hash = `#/t/${id}`)}
         onNewThread={c.newThread}
-        onNewChannel={(title, purpose) => c.newChannel(title, purpose, [])}
       />
       <button type="button" className="scrim" aria-label="Close the sidebar" onClick={() => setNavOpen(false)} />
       {c.route.name === "thread" && c.agent && (
@@ -52,11 +51,12 @@ export function App() {
               const r = c.inbox?.requests.find((x) => x.id === id);
               return r ? { mayApprove: r.mayApprove, waitsFor: r.waitsFor, mine: r.mine } : undefined;
             },
-            addMember: c.thread?.kind === "channel" ? (email) => c.addToChannel(c.thread!.id, email) : undefined,
+            addMember: c.thread?.kind === "channel" ? (email, history) => c.addToChannel(c.thread!.id, email, history) : undefined,
+            candidates: c.thread?.kind === "channel" ? () => c.candidates(c.thread!.id) : undefined,
             removeMember: c.thread?.kind === "channel" ? (email) => c.removeFromChannel(c.thread!.id, email) : undefined,
           }}
           onRename={c.thread ? (title) => c.renameThread(c.thread!.id, title) : undefined}
-          onPin={c.thread ? (p) => c.pinThread(c.thread!.id, p) : undefined}
+          onPin={c.thread && c.thread.kind !== "channel" ? () => c.pinThread(c.thread!.id) : undefined}
           onPurpose={c.thread?.kind === "channel" ? (p) => c.setPurpose(c.thread!.id, p) : undefined}
         />
       )}

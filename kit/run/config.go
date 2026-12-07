@@ -64,6 +64,11 @@ type Config struct {
 	// CompactAt is the prompt size in tokens that starts compaction of a
 	// thread. Zero means the Kit's default; a negative value turns it off.
 	CompactAt int
+	// DreamHour is the hour on the agent's clock (0 to 23, in the zone of
+	// TZ) when the agent reads each changed channel again and writes its
+	// purpose. Zero means 3 a.m.; use 24 for midnight. A negative value
+	// turns the nightly dream off.
+	DreamHour int
 
 	// Infisical is the agent's Infisical project. TokenKey names the key with
 	// a token, for Agent Vault mode.

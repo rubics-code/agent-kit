@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/rubics-code/agent-kit/kit/threads"
 	"github.com/rubics-code/agent-kit/kit/tokens"
 	"iter"
 	"regexp"
@@ -52,6 +53,9 @@ func Reply(req *model.LLMRequest) *genai.Content {
 	said = strings.TrimSpace(said)
 	if strings.HasPrefix(said, tokens.TeamSummaryLead) {
 		return text("Summary of the earlier messages.")
+	}
+	if strings.HasPrefix(said, threads.DreamLead) {
+		return text("The team uses this channel to talk with the dev agent.")
 	}
 	switch m := writeRe.FindStringSubmatch(said); {
 	case m != nil:

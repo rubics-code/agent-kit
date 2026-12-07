@@ -123,7 +123,15 @@ The console loads the list every 20 seconds, and loads a thread's history when a
 
 A channel is a team's shared conversation with the agent. Its session belongs to `channel:<id>`, and each message runs with the **speaker** (`inbox.WithSpeaker`): the role filter, the tool guard and the requests use the person who wrote it. Each message starts with `From <email> (<role>): `, so the model knows who speaks; the history shows the author.
 
-- `POST /kit/channels` `{"title", "members"}`; `POST /kit/channels/{id}/messages` `{"text"}` (one run at a time for each channel; the answer is the history); `POST /kit/channels/{id}/members` `{"email"}` (a user of the agent only); `DELETE /kit/channels/{id}/members/{email}` (the last member stays).
+A channel comes from a chat: in the console, **Pin as channel** turns a chat into a channel. The chat's history moves to the channel's session, and each of the person's messages gets the speaker line.
+
+- `POST /kit/threads/{id}/channel` turns the person's chat into a channel with the same ID and title. The person is its first member.
+- `POST /kit/channels` `{"title", "purpose", "members"}` makes an empty channel (the API only; the console does not use it).
+- `POST /kit/channels/{id}/messages` `{"text"}` (one run at a time for each channel; the answer is the history).
+- `GET /kit/channels/{id}/candidates` gives the users who are not members, for **Add people**.
+- `POST /kit/channels/{id}/members` `{"email", "history"}` adds a user of the agent. With `"history": false`, the person sees only the messages from now. The agent still knows the earlier messages, and its turn context tells it not to repeat them to that person. With no `history`, the person sees the full history.
+- `DELETE /kit/channels/{id}/members/{email}` (the last member stays).
+- **Dream:** each night at `Config.DreamHour` (default 3 a.m. on the agent's clock; set `TZ` for the zone), the agent reads each channel that changed and writes its purpose again. A member can correct the purpose (`PATCH /kit/threads/{id}` `{"purpose"}`); the next dream keeps what the person wrote. `POST /kit/channels/{id}/dream` runs a dream now.
 - `GET /kit/threads` lists the channels that the person is a member of, with the members. Only a member reads a channel.
 - A request in a channel is decided in Approvals; the tool runs in the channel's session as the person who asked.
 
