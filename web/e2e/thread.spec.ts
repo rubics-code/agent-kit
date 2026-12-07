@@ -21,7 +21,7 @@ test("a write waits for approval, and Approve writes it", async ({ page }) => {
   await say(page, "Write a note called Groceries with the text: milk, eggs.");
   const card = page.getByRole("region", { name: "Approval: write_note" });
   await expect(card.getByText('Write the note "Groceries" (10 characters): "milk, eggs"')).toBeVisible();
-  await expect(card.getByText("The model did not write it.")).toBeVisible();
+  await expect(card.getByText("The AI did not write it.")).toBeVisible();
   await card.getByRole("button", { name: "Approve" }).click();
   await expect(page.getByText('The note "Groceries" is written.')).toBeVisible();
   await expect(card.getByText(/^Approved · /)).toBeVisible();
