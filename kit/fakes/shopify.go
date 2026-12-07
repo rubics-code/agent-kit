@@ -53,9 +53,12 @@ type ShopifyMetaobject struct {
 
 // ShopifyLine is an order line in the Shopify fake.
 type ShopifyLine struct {
-	Title, SKU string
-	Quantity   int
-	Amount     string
+	Title, SKU   string
+	VariantTitle string
+	Quantity     int
+	// Refunded is the quantity that a refund took back.
+	Refunded int
+	Amount   string
 }
 
 // ShopifyOrder is an order in the Shopify fake.
@@ -65,6 +68,7 @@ type ShopifyOrder struct {
 	Source    string // pos or web
 	Location  string
 	Total     string
+	Cancelled bool
 	Lines     []ShopifyLine
 }
 
@@ -252,7 +256,11 @@ func (f *Shopify) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			lines := []any{}
 			for _, l := range o.Lines {
-				lines = append(lines, map[string]any{"title": l.Title, "variantTitle": nil, "sku": l.SKU, "quantity": l.Quantity, "currentQuantity": l.Quantity,
+				var vt any
+				if l.VariantTitle != "" {
+					vt = l.VariantTitle
+				}
+				lines = append(lines, map[string]any{"title": l.Title, "variantTitle": vt, "sku": l.SKU, "quantity": l.Quantity, "currentQuantity": l.Quantity - l.Refunded,
 					"variant": nil, "originalTotalSet": money(l.Amount, f.Currency)})
 			}
 			var loc any
@@ -260,7 +268,7 @@ func (f *Shopify) serve(w http.ResponseWriter, r *http.Request) {
 				loc = map[string]any{"name": o.Location}
 			}
 			all = append(all, map[string]any{"id": "gid://shopify/Order/" + strconv.Itoa(i+1), "name": o.Name, "createdAt": o.CreatedAt.UTC().Format(time.RFC3339),
-				"sourceName": o.Source, "cancelledAt": nil, "displayFinancialStatus": "PAID", "retailLocation": loc,
+				"sourceName": o.Source, "cancelledAt": cancelledAt(o), "displayFinancialStatus": "PAID", "retailLocation": loc,
 				"totalPriceSet": money(o.Total, f.Currency), "lineItems": map[string]any{"nodes": lines}})
 		}
 		send(w, 200, map[string]any{"data": map[string]any{"orders": paged(all, int(n), after)}})
@@ -269,6 +277,13 @@ func (f *Shopify) serve(w http.ResponseWriter, r *http.Request) {
 			gqlErr(w, 200, "the fake does not know the operation "+req.OperationName)
 		}
 	}
+}
+
+func cancelledAt(o ShopifyOrder) any {
+	if !o.Cancelled {
+		return nil
+	}
+	return o.CreatedAt.UTC().Format(time.RFC3339)
 }
 
 func variantID(i, j int) string { return "gid://shopify/ProductVariant/" + strconv.Itoa((i+1)*100+j+1) }

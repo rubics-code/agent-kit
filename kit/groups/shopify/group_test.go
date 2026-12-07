@@ -2,6 +2,7 @@ package shopify
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -176,6 +177,28 @@ func TestListsTheOrdersOfARangeInTheStoresTimeZone(t *testing.T) {
 	os, _, _ := api.Orders(t.Context(), ordersArgs{From: "2026-11-01", To: "2026-11-01"})
 	if len(os) != 1 || os[0].Location != "Taproom" || os[0].Lines[0].Quantity != 2 || os[0].Total.Amount != "13.00" || os[0].Total.Currency != "AUD" {
 		t.Fatalf("%+v", os)
+	}
+}
+
+// OrdersBetween reads each page, with exact times: #1001 is at 00:30 on 1
+// November in Sydney, so a start at 00:31 leaves it out.
+func TestReadsEachOrderBetweenTwoTimes(t *testing.T) {
+	f := fakes.NewShopify(t)
+	syd, _ := time.LoadLocation("Australia/Sydney")
+	for i := range 60 {
+		f.Orders = append(f.Orders, fakes.ShopifyOrder{Name: fmt.Sprintf("#2%03d", i), CreatedAt: time.Date(2026, 11, 20, 12, i, 0, 0, syd), Source: "pos", Total: "6.50",
+			Lines: []fakes.ShopifyLine{{Title: "Oasis", VariantTitle: "Schooner", Quantity: 1, Amount: "6.50"}}})
+	}
+	api := NewAPI(client(f, dev), []string{dev})
+	os, err := api.OrdersBetween(t.Context(), time.Date(2026, 11, 1, 0, 31, 0, 0, syd), time.Date(2026, 12, 1, 0, 0, 0, 0, syd), "pos")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(os) != 60 || os[0].Lines[0].VariantTitle != "Schooner" {
+		t.Fatalf("%d orders: %+v", len(os), os[0])
+	}
+	if _, err := api.OrdersBetween(t.Context(), time.Date(2026, 12, 1, 0, 0, 0, 0, syd), time.Date(2026, 11, 1, 0, 0, 0, 0, syd), "pos"); err == nil {
+		t.Fatal("want an error for an end before the start")
 	}
 }
 
