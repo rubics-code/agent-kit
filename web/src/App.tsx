@@ -3,6 +3,7 @@ import { Connect } from "./components/Connect";
 import { Dashboard } from "./components/Dashboard";
 import { Approvals } from "./components/Approvals";
 import { People } from "./components/People";
+import { PasskeyAlert } from "./components/PasskeyAlert";
 import { ago } from "./lib/look";
 import { lastChange } from "./lib/dashboard";
 import { Sidebar } from "./components/Sidebar";
@@ -37,6 +38,8 @@ export function App() {
         onThread={(id) => (location.hash = `#/t/${id}`)}
         onNewThread={c.newThread}
       />
+      {/* Only an agent behind Cloudflare Access gives a sign-out path. */}
+      {c.info.signOut && <PasskeyAlert />}
       <button type="button" className="scrim" aria-label="Close the sidebar" onClick={() => setNavOpen(false)} />
       {c.route.name === "thread" && c.agent && (
         <ThreadView
