@@ -14,13 +14,14 @@ import (
 // Person is one user as the People page shows it.
 type Person struct {
 	Email     string    `json:"email"`
+	Name      string    `json:"name,omitempty"`
 	Role      string    `json:"role"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 func person(u users.User) Person {
-	return Person{Email: u.Email, Role: u.Role, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
+	return Person{Email: u.Email, Name: u.Name, Role: u.Role, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt}
 }
 
 // ToolRights is what each role may do with one tool.
@@ -82,23 +83,33 @@ func (a *Agent) people(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"users": people, "roles": rules.Roles, "admin": rules.Admin(), "tools": tools, "you": caller(r.Context())})
 }
 
-// putPerson answers POST /kit/people {"email", "role"} for the admin. The
-// admin's click is the decision, so it needs no other approval. The store
-// keeps at least one admin.
+// putPerson answers POST /kit/people {"email", "role", "name"} for the
+// admin. Each field but the email is optional for a user who is there: a
+// role changes the role, and a name ("" removes it) changes the display
+// name. The admin's click is the decision, so it needs no other approval.
+// The store keeps at least one admin.
 func (a *Agent) putPerson(w http.ResponseWriter, r *http.Request) {
 	if a.access == nil || !a.isAdmin(r) {
 		http.Error(w, "only an admin may change the people", http.StatusForbidden)
 		return
 	}
 	var body struct {
-		Email string `json:"email"`
-		Role  string `json:"role"`
+		Email string  `json:"email"`
+		Role  string  `json:"role"`
+		Name  *string `json:"name"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		http.Error(w, `send {"email": "...", "role": "..."}`, http.StatusBadRequest)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || (body.Role == "" && body.Name == nil) {
+		http.Error(w, `send {"email": "...", "role": "...", "name": "..."}`, http.StatusBadRequest)
 		return
 	}
-	u, err := a.access.users.Put(r.Context(), body.Email, body.Role)
+	var u users.User
+	var err error
+	if body.Role != "" {
+		u, err = a.access.users.Put(r.Context(), body.Email, body.Role)
+	}
+	if err == nil && body.Name != nil {
+		u, err = a.access.users.SetName(r.Context(), body.Email, *body.Name)
+	}
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, users.ErrUnknownRole) {

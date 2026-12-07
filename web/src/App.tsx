@@ -36,7 +36,7 @@ export function App() {
         onAgent={c.selectAgent}
         onThread={(id) => (location.hash = `#/t/${id}`)}
         onNewThread={c.newThread}
-        onNewChannel={(title) => c.newChannel(title, [])}
+        onNewChannel={(title, purpose) => c.newChannel(title, purpose, [])}
       />
       <button type="button" className="scrim" aria-label="Close the sidebar" onClick={() => setNavOpen(false)} />
       {c.route.name === "thread" && c.agent && (
@@ -53,9 +53,11 @@ export function App() {
               return r ? { mayApprove: r.mayApprove, waitsFor: r.waitsFor, mine: r.mine } : undefined;
             },
             addMember: c.thread?.kind === "channel" ? (email) => c.addToChannel(c.thread!.id, email) : undefined,
+            removeMember: c.thread?.kind === "channel" ? (email) => c.removeFromChannel(c.thread!.id, email) : undefined,
           }}
           onRename={c.thread ? (title) => c.renameThread(c.thread!.id, title) : undefined}
           onPin={c.thread ? (p) => c.pinThread(c.thread!.id, p) : undefined}
+          onPurpose={c.thread?.kind === "channel" ? (p) => c.setPurpose(c.thread!.id, p) : undefined}
         />
       )}
       {c.route.name === "thread" && !c.agent && (

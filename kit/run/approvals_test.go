@@ -16,8 +16,15 @@ import (
 // an owner may approve it.
 func inboxAgent(t *testing.T, n *notebook) (*Agent, *fakeTeam) {
 	t.Helper()
+	return inboxAgentWith(t, n, func(*Config) {})
+}
+
+// inboxAgentWith is inboxAgent with a change to its config.
+func inboxAgentWith(t *testing.T, n *notebook, change func(*Config)) (*Agent, *fakeTeam) {
+	t.Helper()
 	ft := newFakeTeam(t)
 	cfg := config(t, n)
+	change(&cfg)
 	cfg.Addr = "0.0.0.0:4141"
 	cfg.Origins = nil
 	cfg.HTTPClient = ft.client()

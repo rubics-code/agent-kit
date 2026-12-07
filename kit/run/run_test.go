@@ -436,6 +436,25 @@ func TestAnEvalCanGiveTheStoreAndTheSink(t *testing.T) {
 	}
 }
 
+func TestTheAgentsOwnToolsGetTheGroupServices(t *testing.T) {
+	mail := group.New(group.Def[string]{ID: "mail", Name: "Mail", Keys: []string{"MAIL_KEY"},
+		Connect: func(c group.ConnectContext) (string, bool) {
+			return "client for " + c.Get("MAIL_KEY"), c.Holds("MAIL_KEY")
+		},
+		Tools: func(string, group.Shared) ([]tool.Tool, error) { return nil, nil }})
+	var got any
+	cfg := config(t, &notebook{})
+	cfg.Groups = []group.Group{mail}
+	cfg.Tools = func(k Kit) ([]tool.Tool, error) {
+		got = k.Services["mail"]
+		return nil, nil
+	}
+	build(t, cfg, credentials.Environ{"MAIL_KEY": "k1"})
+	if got != "client for k1" {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestLeavesOutTheCoreToolsOfAGroupThatIsOffButRefusesAnUnknownName(t *testing.T) {
 	mail := group.New(group.Def[string]{ID: "mail", Name: "Mail", Keys: []string{"MAIL_KEY"},
 		Connect: func(c group.ConnectContext) (string, bool) { return "", c.Holds("MAIL_KEY") },

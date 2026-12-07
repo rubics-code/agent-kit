@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -18,8 +19,11 @@ import (
 type User struct {
 	// Email is the person's email in lower case, or a service token's
 	// common name.
-	Email     string `gorm:"primaryKey"`
-	Role      string
+	Email string `gorm:"primaryKey"`
+	Role  string
+	// Name is the person's display name, for example "Matt". It is "" when
+	// the admin has not given one.
+	Name      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
@@ -160,4 +164,35 @@ func (s *Store) Bootstrap(ctx context.Context, email string) (bool, error) {
 	}
 	_, err := s.Put(ctx, email, s.rules.Admin())
 	return err == nil, err
+}
+
+// MaxName is the most characters in a display name.
+const MaxName = 60
+
+// SetName gives a user a display name. An empty name removes it.
+func (s *Store) SetName(ctx context.Context, email, name string) (User, error) {
+	email = Normalize(email)
+	name = strings.Join(strings.Fields(name), " ")
+	if n := utf8.RuneCountInString(name); n > MaxName {
+		return User{}, fmt.Errorf("a name has at most %d characters, not %d", MaxName, n)
+	}
+	u, ok, err := s.Get(ctx, email)
+	if err != nil {
+		return User{}, err
+	}
+	if !ok {
+		return User{}, fmt.Errorf("%s is not a user", email)
+	}
+	u.Name, u.UpdatedAt = name, s.now()
+	err = s.db.WithContext(ctx).Model(&User{}).Where(map[string]any{"email": email}).Updates(map[string]any{"name": name, "updated_at": u.UpdatedAt}).Error
+	return u, err
+}
+
+// Label names a person for the agent: "Matt (matt@example.com, owner)", or
+// the email and the role when the person has no name.
+func Label(u User) string {
+	if u.Name == "" {
+		return fmt.Sprintf("%s (%s)", u.Email, u.Role)
+	}
+	return fmt.Sprintf("%s (%s, %s)", u.Name, u.Email, u.Role)
 }

@@ -4,7 +4,7 @@ import type { Agent } from "./storage";
 import { kitURL } from "./dashboard";
 import type { Item, Thread } from "./thread";
 
-export type ServerThread = { id: string; kind: string; title: string; pinned: boolean; members?: string[]; createdAt: string; updatedAt: string };
+export type ServerThread = { id: string; kind: string; title: string; purpose?: string; pinned: boolean; members?: string[]; createdAt: string; updatedAt: string };
 
 type ServerItem = {
   kind: "user" | "agent" | "tool" | "approval";
@@ -26,7 +26,7 @@ export async function fetchThreads(agent: Agent, pageOrigin: string, fetchFn: ty
   return ((await res.json()) as { threads?: ServerThread[] }).threads ?? [];
 }
 
-export async function patchThread(agent: Agent, id: string, change: { title?: string; pinned?: boolean }, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+export async function patchThread(agent: Agent, id: string, change: { title?: string; pinned?: boolean; purpose?: string }, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
   const res = await fetchFn(kitURL(agent, `/kit/threads/${encodeURIComponent(id)}`, pageOrigin), {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -58,18 +58,24 @@ function toItem(s: ServerItem): Item {
 
 // merge puts the server's list into the local threads: a new thread from
 // another device, and the title and the pin of each thread.
+//
+// A thread of this agent that came from the server and is not in the list
+// now goes away: the person signed in is another person, or a member left a
+// channel. A new thread that is not on the server yet stays.
 export function merge(local: Thread[], server: ServerThread[], agentId: string): Thread[] {
-  const byId = new Map(local.map((t) => [t.id, t]));
-  const out = [...local];
+  const onServer = new Set(server.map((s) => s.id));
+  const kept = local.filter((t) => t.agentId !== agentId || t.serverAt === undefined || onServer.has(t.id));
+  const byId = new Map(kept.map((t) => [t.id, t]));
+  const out = [...kept];
   for (const s of server) {
     const t = byId.get(s.id);
     const updated = Date.parse(s.updatedAt);
     if (!t) {
-      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members });
+      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose });
       continue;
     }
     const i = out.indexOf(t);
-    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members };
+    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose };
   }
   return out;
 }
@@ -85,11 +91,11 @@ function kindOf(s: ServerThread): "chat" | "channel" {
 }
 
 // A channel: a team's shared conversation with the agent.
-export async function createChannel(agent: Agent, title: string, members: string[], pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+export async function createChannel(agent: Agent, title: string, purpose: string, members: string[], pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
   const res = await fetchFn(kitURL(agent, "/kit/channels", pageOrigin), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, members }),
+    body: JSON.stringify({ title, purpose, members }),
   });
   if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
   return ((await res.json()) as { thread: ServerThread }).thread;
@@ -114,6 +120,30 @@ export async function addMember(agent: Agent, id: string, email: string, pageOri
   });
   if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
   return ((await res.json()) as { thread: ServerThread }).thread;
+}
+
+// Member is one member of a channel, with the name and the role.
+export type Member = { email: string; name?: string; role?: string; approves?: string[]; approvesAll?: boolean };
+
+export async function fetchMembers(agent: Agent, id: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<Member[]> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/members`, pageOrigin));
+  if (!res.ok) throw new Error(`the members answered ${res.status}`);
+  return ((await res.json()) as { members?: Member[] }).members ?? [];
+}
+
+export async function removeMember(agent: Agent, id: string, email: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<void> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/members/${encodeURIComponent(email)}`, pageOrigin), { method: "DELETE" });
+  if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
+}
+
+// displayName is a member's name, or a name from the email.
+export function displayName(m: Member): string {
+  return m.name || shortName(m.email);
+}
+
+// toolWords says a tool name in words: "shopify_set_stock" → "shopify set stock".
+export function toolWords(name: string): string {
+  return name.replace(/_/g, " ");
 }
 
 // shortName is the part of an email before the @, for an author's name.

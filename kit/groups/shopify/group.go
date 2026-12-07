@@ -336,8 +336,16 @@ func OrderSearch(from, to, source string, loc *time.Location) (string, error) {
 	if t.Before(f) {
 		return "", fmt.Errorf("to (%s) is before from (%s)", to, from)
 	}
-	end := t.AddDate(0, 0, 1)
-	q := fmt.Sprintf("created_at:>='%s' created_at:<'%s'", f.Format(time.RFC3339), end.Format(time.RFC3339))
+	return OrderSearchBetween(f, t.AddDate(0, 0, 1), source)
+}
+
+// OrderSearchBetween is the Shopify search text for the orders from from
+// (included) to to (not included). source is pos, web or all.
+func OrderSearchBetween(from, to time.Time, source string) (string, error) {
+	if !to.After(from) {
+		return "", fmt.Errorf("the end (%s) is not after the start (%s)", to.Format(time.RFC3339), from.Format(time.RFC3339))
+	}
+	q := fmt.Sprintf("created_at:>='%s' created_at:<'%s'", from.Format(time.RFC3339), to.Format(time.RFC3339))
 	switch strings.ToLower(source) {
 	case "", "all":
 	case "pos":
@@ -348,6 +356,35 @@ func OrderSearch(from, to, source string, loc *time.Location) (string, error) {
 		return "", fmt.Errorf("source: %q is not pos, web or all", source)
 	}
 	return q, nil
+}
+
+// MaxOrders is the most orders that OrdersBetween reads.
+const MaxOrders = 10000
+
+// OrdersBetween gives each order from from (included) to to (not included),
+// with its lines, page by page. source is pos, web or all. It fails when
+// more than MaxOrders orders match, so that a report is never short.
+func (a *API) OrdersBetween(ctx context.Context, from, to time.Time, source string) ([]Order, error) {
+	q, err := OrderSearchBetween(from, to, source)
+	if err != nil {
+		return nil, err
+	}
+	var all []Order
+	after := ""
+	for {
+		os, page, err := a.orders(ctx, q, 50, after)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, os...)
+		if !page.HasNextPage || page.EndCursor == "" {
+			return all, nil
+		}
+		if len(all) >= MaxOrders {
+			return nil, fmt.Errorf("more than %d orders from %s to %s: use a shorter range", MaxOrders, from.Format(time.DateOnly), to.Format(time.DateOnly))
+		}
+		after = page.EndCursor
+	}
 }
 
 // Orders lists the orders of a date range, with their lines.
@@ -364,6 +401,10 @@ func (a *API) Orders(ctx context.Context, args ordersArgs) ([]Order, Page, error
 	if err != nil {
 		return nil, Page{}, err
 	}
+	return a.orders(ctx, q, args.First, args.After)
+}
+
+func (a *API) orders(ctx context.Context, q string, first int, after string) ([]Order, Page, error) {
 	var out struct {
 		Orders struct {
 			PageInfo Page `json:"pageInfo"`
@@ -394,7 +435,7 @@ func (a *API) Orders(ctx context.Context, args ordersArgs) ([]Order, Page, error
 			} `json:"nodes"`
 		} `json:"orders"`
 	}
-	if err := a.c.Query(ctx, "Orders", ordersQuery, vars(pageArgs{Query: q, First: args.First, After: args.After}), &out); err != nil {
+	if err := a.c.Query(ctx, "Orders", ordersQuery, vars(pageArgs{Query: q, First: first, After: after}), &out); err != nil {
 		return nil, Page{}, err
 	}
 	list := make([]Order, 0, len(out.Orders.Nodes))

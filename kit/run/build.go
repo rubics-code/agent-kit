@@ -248,6 +248,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	a.Kit = Kit{DB: a.db, Policy: pol, Secrets: sink, Store: store, HTTPClient: client, Mode: creds.Mode, Headless: a.Headless, Audit: log}
 
 	services := group.Connect(cfg.Groups, group.ConnectContext{Holds: creds.Holds, Get: creds.Optional, Store: store, HTTPClient: client})
+	a.Kit.Services = services
 	hosts := map[string]string{}
 	if cfg.Infisical != nil {
 		if u, err := url.Parse(cfg.Infisical.URL); err == nil {
@@ -390,13 +391,22 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 		return b.String()
 	}
 	brief := a.Briefing
+	// The date, the memory and, in a channel, its name, purpose and members.
+	dateAndMemory := tokens.DateAndMemory(cfg.Now, memText)
+	turnContext := func(ctx agent.Context) string {
+		text := dateAndMemory(ctx)
+		if about := a.threads.About(ctx, ctx.UserID(), ctx.SessionID(), func(e string) string { return a.memberLabel(ctx, e) }); about != "" {
+			text += "\n\n" + about
+		}
+		return text
+	}
 	ag, err := llmagent.New(llmagent.Config{
 		Name:                 strings.ReplaceAll(strings.ToLower(cfg.Name), " ", "_"),
 		Description:          cfg.Description,
 		Model:                m,
 		InstructionProvider:  func(agent.ReadonlyContext) (string, error) { return brief, nil },
 		Toolsets:             toolsets,
-		BeforeModelCallbacks: []llmagent.BeforeModelCallback{inbox.DecisionReply(), approval.CleanHistory(), tokens.StablePrefix(tokens.DateAndMemory(cfg.Now, memText))},
+		BeforeModelCallbacks: []llmagent.BeforeModelCallback{inbox.DecisionReply(), approval.CleanHistory(), tokens.StablePrefix(turnContext)},
 		AfterModelCallbacks:  []llmagent.AfterModelCallback{approval.FalseClaimCheck()},
 	})
 	if err != nil {
@@ -421,7 +431,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	}
 	var comp *compaction.Config
 	if cfg.CompactAt >= 0 {
-		if comp, err = tokens.Compaction(cfg.CompactAt, 0); err != nil {
+		if comp, err = tokens.Compaction(cfg.CompactAt, 0, m); err != nil {
 			return err
 		}
 	}
@@ -476,6 +486,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.HandleFunc("GET /kit/threads/{id}/messages", a.threadMessages)
 	mux.HandleFunc("POST /kit/channels", a.createChannel)
 	mux.HandleFunc("POST /kit/channels/{id}/messages", a.postToChannel)
+	mux.HandleFunc("GET /kit/channels/{id}/members", a.channelMembers)
 	mux.HandleFunc("POST /kit/channels/{id}/members", a.addMember)
 	mux.HandleFunc("DELETE /kit/channels/{id}/members/{email}", a.removeMember)
 	mux.HandleFunc("GET /kit/people", a.people)

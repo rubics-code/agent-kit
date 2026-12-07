@@ -15,6 +15,7 @@ export type Agent = {
 const AGENTS = "console.agents.v1";
 const THREADS = "console.threads.v1";
 const MAX_THREADS = 200;
+const USER = "console.user.v1";
 
 function read<T>(store: Storage, key: string, fallback: T): T {
   try {
@@ -55,4 +56,19 @@ export function saveThreads(threads: Thread[], store: Storage = localStorage): v
 export function agentId(base: string): string {
   const u = new URL(base);
   return (u.host + u.pathname).replace(/\/+$/, "").toLowerCase();
+}
+
+// otherUser records the person who is signed in. It is true when this browser
+// keeps the threads of another person, or of a person it does not know.
+export function otherUser(user: string, store: Storage = localStorage): boolean {
+  const before = store.getItem(USER);
+  store.setItem(USER, user);
+  return before !== user;
+}
+
+// forgetThreads removes the threads that this browser keeps, for example at
+// sign out, so that the next person on this device does not see them.
+export function forgetThreads(store: Storage = localStorage): void {
+  store.removeItem(THREADS);
+  store.removeItem(USER);
 }

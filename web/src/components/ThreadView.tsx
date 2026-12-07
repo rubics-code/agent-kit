@@ -8,7 +8,8 @@ import { Approval } from "./Approval";
 import { IconMenu, IconMic } from "./icons";
 import { Recorder, transcribe } from "../lib/voice";
 import { Markdown } from "../lib/markdown";
-import { shortName } from "../lib/serverThreads";
+import { displayName, shortName } from "../lib/serverThreads";
+import { Members } from "./Members";
 
 export type ThreadActions = {
   send: (text: string, voice?: boolean) => void;
@@ -19,9 +20,10 @@ export type ThreadActions = {
   view?: (confirmationId: string) => { mayApprove: boolean; waitsFor?: string; mine: boolean } | undefined;
   me?: string;
   addMember?: (email: string) => Promise<void>;
+  removeMember?: (email: string) => Promise<void>;
 };
 
-export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onPin }: {
+export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onPin, onPurpose }: {
   agent: Agent;
   thread?: Thread;
   busy: boolean;
@@ -29,16 +31,23 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
   actions: ThreadActions;
   onRename?: (title: string) => Promise<void>;
   onPin?: (pinned: boolean) => Promise<void>;
+  onPurpose?: (purpose: string) => Promise<void>;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [title, setTitle] = useState("");
   const [err, setErr] = useState<string>();
-  const [adding, setAdding] = useState(false);
-  const [member, setMember] = useState("");
+  const [showMembers, setShowMembers] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [purpose, setPurpose] = useState("");
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [thread?.items.length, thread?.streaming]);
   const color = agentColor(agent.id);
   const items = thread?.items ?? [];
+  const nameOf = (email: string) => {
+    const p = thread?.people?.find((m) => m.email === email);
+    return p ? displayName(p) : shortName(email);
+  };
+  const memberCount = thread?.members?.length ?? 0;
 
   return (
     <main className="main">
@@ -64,37 +73,56 @@ export function ThreadView({ agent, thread, busy, onMenu, actions, onRename, onP
           ) : (
             <span className="top-title">{thread?.title ?? "New thread"}</span>
           )}
-          <span className="meta">{err ?? (thread?.kind === "channel" ? `Channel · ${(thread.members ?? []).map(shortName).join(", ")} and ${agent.name}` : `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`)}</span>
-          {adding && (
-            <form className="rename" onSubmit={(e) => {
-              e.preventDefault();
-              const m = member.trim();
-              if (!m || !actions.addMember) return;
-              actions.addMember(m).then(() => { setAdding(false); setMember(""); }, (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
-            }}>
-              <label htmlFor="member-email" className="sr-only">Email of the person to add</label>
-              <input id="member-email" type="email" placeholder="name@example.com" value={member} autoFocus onChange={(e) => setMember(e.target.value)} />
-              <button type="submit" className="btn primary">Add</button>
-              <button type="button" className="btn" onClick={() => setAdding(false)}>Cancel</button>
-            </form>
-          )}
+          <span className="meta">{err ?? (thread?.kind === "channel" ? `Channel · ${(thread.members ?? []).map(nameOf).join(", ")} and ${agent.name}` : `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`)}</span>
+          {thread?.kind === "channel" && thread.purpose && !editing && <span className="meta channel-purpose">{thread.purpose}</span>}
         </div>
-        {thread && thread.items.length > 0 && !renaming && onRename && onPin && (
+        {thread && (thread.items.length > 0 || thread.kind === "channel") && !renaming && !editing && onRename && onPin && (
           <div className="thread-actions">
-            {thread.kind === "channel" && actions.addMember && <button type="button" className="btn" onClick={() => { setAdding(true); setErr(undefined); }}>Add people</button>}
+            {thread.kind === "channel" && <button type="button" className="btn" aria-expanded={showMembers} onClick={() => { setShowMembers(!showMembers); setErr(undefined); }}>Members · {memberCount}</button>}
+            {thread.kind === "channel" && onPurpose && <button type="button" className="btn" onClick={() => { setPurpose(thread.purpose ?? ""); setEditing(true); setErr(undefined); }}>{thread.purpose ? "Edit purpose" : "Add purpose"}</button>}
             <button type="button" className="btn" onClick={() => { setTitle(thread.title); setRenaming(true); setErr(undefined); }}>Rename</button>
             <button type="button" className="btn" onClick={() => { onPin(!thread.pinned).catch((x: unknown) => setErr(x instanceof Error ? x.message : String(x))); }}>{thread.pinned ? "Unpin" : "Pin"}</button>
           </div>
         )}
       </header>
+      {showMembers && thread?.kind === "channel" && (
+        <Members
+          members={thread.people ?? (thread.members ?? []).map((email) => ({ email }))}
+          me={actions.me}
+          agentName={agent.name}
+          onAdd={actions.addMember}
+          onRemove={actions.removeMember}
+          onClose={() => setShowMembers(false)}
+        />
+      )}
+        {editing && (
+          <form className="purpose-form" onSubmit={(e) => {
+            e.preventDefault();
+            if (!onPurpose) return;
+            onPurpose(purpose.trim()).then(() => setEditing(false), (x: unknown) => setErr(x instanceof Error ? x.message : String(x)));
+          }}>
+            <label htmlFor="channel-purpose-edit" className="sr-only">What the channel is for</label>
+            <textarea id="channel-purpose-edit" rows={3} maxLength={500} placeholder="What is the channel for?" value={purpose} autoFocus onChange={(e) => setPurpose(e.target.value)} />
+            <button type="submit" className="btn primary">Save</button>
+            <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
+          </form>
+        )}
 
       <div className="scroll">
         <div className="column" aria-live="polite">
-          {items.length === 0 && !busy && <div className="blank">Ask {agent.name} something to start the thread.</div>}
+          {items.length === 0 && !busy && (thread?.kind === "channel" ? (
+            <div className="blank">
+              <div className="channel-intro">
+                <strong># {thread.title}</strong>
+                <p>{thread.purpose || "This channel has no purpose yet. Use “Add purpose” to tell the team and the agent what it is for."}</p>
+                <p>Ask {agent.name} something to start the channel.</p>
+              </div>
+            </div>
+          ) : <div className="blank">Ask {agent.name} something to start the thread.</div>)}
           {items.length > 0 && <div className="day">{new Date(items[0]!.at).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}, {clock(items[0]!.at)}</div>}
           {group(items).map((g, i) =>
             g.who === "user" ? (
-              <UserMsg key={i} items={g.items} me={actions.me} />
+              <UserMsg key={i} items={g.items} me={actions.me} nameOf={nameOf} />
             ) : (
               <AgentMsg key={i} agent={agent} color={color} items={g.items} busy={busy} actions={actions} />
             ),
@@ -138,10 +166,10 @@ function group(items: Item[]): Group[] {
   return out;
 }
 
-function UserMsg({ items, me }: { items: Item[]; me?: string }) {
+function UserMsg({ items, me, nameOf }: { items: Item[]; me?: string; nameOf: (email: string) => string }) {
   const it = items[0]!;
   if (it.kind !== "user") return null;
-  const name = !it.author || it.author === me ? "You" : shortName(it.author);
+  const name = !it.author || it.author === me ? "You" : nameOf(it.author);
   return (
     <div className="msg">
       <span className="avatar sm" style={{ background: name === "You" ? "#F2A65A" : agentColor(it.author ?? ""), color: "#1A1206" }}>{name.charAt(0)}</span>

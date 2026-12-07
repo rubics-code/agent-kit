@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionPayload } from "@a2ui/web_core";
 import { A2AClient, A2UI_MIME, endpointFor, fetchCard, newId, rendersA2UI, userMessage, type Part } from "./a2a";
 import { catalogIds } from "./catalogIds";
-import { agentId, loadAgents, loadThreads, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
+import { agentId, loadAgents, loadThreads, otherUser, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
 import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } from "./dashboard";
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
 import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
 import { fetchInfo, type Info } from "./people";
-import { addMember, createChannel, fetchHistory, fetchThreads, merge, patchThread, postToChannel, stale } from "./serverThreads";
+import { addMember, createChannel, fetchHistory, fetchMembers, fetchThreads, merge, patchThread, postToChannel, removeMember, stale } from "./serverThreads";
 
 export type Route = { name: "thread" | "dashboard" | "connect" | "approvals" | "people"; threadId?: string };
 
@@ -289,6 +289,14 @@ export function useConsole() {
     }
   }, [agent]);
 
+  // Another person signed in on this browser: the threads that it keeps are
+  // not theirs. The server's list fills the sidebar again.
+  useEffect(() => {
+    if (!info.user || !otherUser(info.user)) return;
+    setThreads([]);
+    void refreshThreads();
+  }, [info.user, refreshThreads]);
+
   useEffect(() => {
     void refreshInbox();
     void refreshThreads();
@@ -325,10 +333,25 @@ export function useConsole() {
     return () => clearInterval(t);
   }, [agent, channelOpen, busy, update]);
 
-  const newChannel = useCallback(
-    async (title: string, members: string[]) => {
+  // The members of an open channel, with names and roles. They load again
+  // when the member list changes.
+  const memberKey = current?.kind === "channel" ? (current.members ?? []).join(",") : "";
+  const loadMembers = useCallback(
+    async (id: string) => {
       if (!agent) return;
-      const s = await createChannel(agent, title, members, location.origin);
+      const people = await fetchMembers(agent, id, location.origin);
+      update(id, (t) => ({ ...t, people }));
+    },
+    [agent, update],
+  );
+  useEffect(() => {
+    if (channelOpen) loadMembers(channelOpen).catch(() => {});
+  }, [channelOpen, memberKey, loadMembers]);
+
+  const newChannel = useCallback(
+    async (title: string, purpose: string, members: string[]) => {
+      if (!agent) return;
+      const s = await createChannel(agent, title, purpose, members, location.origin);
       setThreads((list) => merge(list, [s], agent.id));
       location.hash = `#/t/${s.id}`;
     },
@@ -344,11 +367,29 @@ export function useConsole() {
     [agent, update],
   );
 
+  const removeFromChannel = useCallback(
+    async (id: string, email: string) => {
+      if (!agent) return;
+      await removeMember(agent, id, email, location.origin);
+      update(id, (t) => ({ ...t, members: (t.members ?? []).filter((m) => m !== email) }));
+    },
+    [agent, update],
+  );
+
   const renameThread = useCallback(
     async (id: string, title: string) => {
       if (!agent) return;
       const s = await patchThread(agent, id, { title }, location.origin);
       update(id, (t) => ({ ...t, title: s.title }));
+    },
+    [agent, update],
+  );
+
+  const setPurpose = useCallback(
+    async (id: string, purpose: string) => {
+      if (!agent) return;
+      const s = await patchThread(agent, id, { purpose }, location.origin);
+      update(id, (t) => ({ ...t, purpose: s.purpose }));
     },
     [agent, update],
   );
@@ -376,7 +417,7 @@ export function useConsole() {
     [agent, update, refreshInbox],
   );
 
-  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, newChannel, addToChannel };
+  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, setPurpose, newChannel, addToChannel, removeFromChannel };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.
