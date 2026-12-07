@@ -157,7 +157,7 @@ const Approval = createComponentImplementation(ApprovalApi, ({ props }) => {
       <button type="button" className="btn" onClick={() => props.reject?.()}>{may ? "Reject" : "Withdraw"}</button>
     </div>
     <div className="foot">
-      Code wrote this summary from the tool call. The model did not write it. <span className="mono" title="The approval binds to this hash of the arguments.">{props.argsHash.slice(0, 19)}…</span>
+      The app wrote this text from the exact change. The AI did not write it. <span className="mono" title="The approval binds to this hash of the arguments.">{props.argsHash.slice(0, 19)}…</span>
     </div>
   </section>
   );

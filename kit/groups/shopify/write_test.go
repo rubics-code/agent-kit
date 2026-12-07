@@ -132,7 +132,7 @@ func TestPublishesAProductToTheNamedChannels(t *testing.T) {
 	}
 	h := writer(t, f, PublishProductTool, map[string]any{"productId": id, "channels": []any{"point of sale"}})
 	cs := kittest.Confirmations(h.Say("put it on the POS"))
-	if s := kittest.Summary(t, cs[0]); s != `Publish the product "Night Swim" to Point of Sale. Customers can buy it there. Its status changes from draft to ACTIVE.` {
+	if s := kittest.Summary(t, cs[0]); s != `Publish the product "Night Swim" to Point of Sale. Customers can buy it there. Its status changes from draft to active.` {
 		t.Fatal(s)
 	}
 	h.Approve(cs[0])

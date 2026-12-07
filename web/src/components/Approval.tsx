@@ -34,7 +34,9 @@ export function Approval({ item, busy, view, onAction, onDecide }: {
         <>
           {ap && <p className="msg-text">{ap.summary}</p>}
           {item.result && <p className="msg-text meta">Result: {item.result}</p>}
-          {ap && (
+          {ap && Object.keys(ap.args).length > 0 && (
+            <details className="approval-details">
+            <summary>Technical details</summary>
             <dl>
               {Object.entries(ap.args).map(([k, v]) => (
                 <div key={k} style={{ display: "contents" }}>
@@ -43,6 +45,7 @@ export function Approval({ item, busy, view, onAction, onDecide }: {
                 </div>
               ))}
             </dl>
+            </details>
           )}
           {!decided && view && !view.mayApprove && <p className="waits">Waits for {view.waitsFor ?? "another person"}</p>}
           {!decided && (
@@ -53,7 +56,7 @@ export function Approval({ item, busy, view, onAction, onDecide }: {
           )}
         </>
       )}
-      <div className="foot">Code wrote this summary from the tool call. The model did not write it.</div>
+      <div className="foot">The app wrote this text from the exact change. The AI did not write it.</div>
     </section>
   );
 }

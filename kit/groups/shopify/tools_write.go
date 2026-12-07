@@ -306,7 +306,7 @@ func writeTools(api *API, shared group.Shared) ([]tool.Tool, error) {
 			}
 			sum := fmt.Sprintf("Publish the product %q to %s. Customers can buy it there.", p.Title, strings.Join(names, ", "))
 			if p.Status != "ACTIVE" {
-				sum += fmt.Sprintf(" Its status changes from %s to ACTIVE.", strings.ToLower(p.Status))
+				sum += fmt.Sprintf(" Its status changes from %s to active.", strings.ToLower(p.Status))
 			}
 			d := pubData{Product: p, Channels: cs}
 			return approval.Prep[pubData]{Title: fmt.Sprintf("Publish %s to %s", p.Title, strings.Join(names, ", ")), Summary: sum, Args: d, Data: d}, nil
