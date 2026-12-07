@@ -15,6 +15,7 @@ import (
 	"google.golang.org/adk/v2/tool"
 	"gorm.io/gorm"
 
+	"github.com/rubics-code/agent-kit/kit/audit"
 	"github.com/rubics-code/agent-kit/kit/credentials"
 	"github.com/rubics-code/agent-kit/kit/group"
 	"github.com/rubics-code/agent-kit/kit/policy"
@@ -57,6 +58,10 @@ type Config struct {
 	Tools func(k Kit) ([]tool.Tool, error)
 	// Routes adds the agent's own HTTP endpoints.
 	Routes func(k Kit, mux *http.ServeMux) error
+	// ToolScopes replaces the scopes that a caller needs for a tool, by tool
+	// name (see kit/access for the defaults). The scopes matter only when the
+	// policy has an "access" part.
+	ToolScopes map[string][]string
 	// CoreTools are sent on every call. With ToolSearch, the others wait
 	// behind search_tools.
 	CoreTools  []string
@@ -135,6 +140,8 @@ type Kit struct {
 	HTTPClient *http.Client
 	Mode       credentials.Mode
 	Headless   bool
+	// Audit is the record of each tool call.
+	Audit *audit.Log
 	// Services are the clients of the connected groups, by group ID, for
 	// example the *shopify.Client under "shopify". A group with no keys is
 	// not in it. An agent's own tools can call a group's service with it.

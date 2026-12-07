@@ -15,6 +15,8 @@ import (
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/adk/v2/tool/toolconfirmation"
+
+	"github.com/rubics-code/agent-kit/kit/identity"
 )
 
 // ErrExit is Chat's answer when the operator types exit.
@@ -32,7 +34,9 @@ func (a *Agent) Chat(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 		return strings.TrimSpace(sc.Text()), true
 	}
-	const user = "operator"
+	const user = identity.OperatorID
+	// The person at this terminal is the local operator.
+	ctx = identity.WithPrincipal(ctx, identity.LocalOperator(a.Kit.Policy.Operator))
 	id := uuid.NewString()
 	if _, err := a.Sessions.Create(ctx, &session.CreateRequest{AppName: a.appName, UserID: user, SessionID: id}); err != nil {
 		return err

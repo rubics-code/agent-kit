@@ -8,7 +8,7 @@ Until 1.0, a minor version can break the interface.
 
 ## Layout
 
-- `kit/`: the Kit packages. `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
+- `kit/`: the Kit packages. `identity` (who calls, and their scopes), `scopes` (the scope check for each tool call), `access` (the Cloudflare Access sign-in), `users` (the users and roles of a team), `audit` (the record of each tool call), `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
 - `kit/groups`: the tool groups.
 - `cmd/devagent`: the dev agent. It serves A2A, the ADK REST API, the Kit endpoints and the console.
 - `web/`: the Agent Console, a React and Vite client that renders A2UI. The Go binary serves the built console with `go:embed`. This is the only TypeScript in the repo.
@@ -41,7 +41,8 @@ The tools are fixed at start. An agent never writes or changes its own tools at 
 - It reads the keys in one of three modes: env, Agent Vault, or an Infisical identity (`IdentityFile`).
 - It turns on the tool groups, puts each write tool behind the approval gate, and makes the briefing from the home.
 - It keeps the instruction and the core tools fixed for the provider's cache. With `ToolSearch`, the other tools wait behind `search_tools`. A long thread is compacted.
-- It serves A2A, the ADK REST API, the Kit endpoints (`/kit/info`, `/kit/dashboard`, `/kit/transcribe`) and the console.
+- It serves A2A, the ADK REST API, the Kit endpoints (`/kit/info`, `/kit/whoami`, `/kit/dashboard`, `/kit/transcribe`) and the console.
+- It checks the caller's scopes before each tool call, and writes each call to the audit log (see Auth and access).
 
 | Variable | What it does |
 | --- | --- |
@@ -107,8 +108,9 @@ A tool that makes a password or a key gives it to the secret sink, or to the sec
 - `GET /kit/approvals` lists the requests that the signed-in person may decide or asked for. `POST /kit/approvals/{id}` with `{"approve": true}` sends the decision into the asker's session, where the tool runs. A request expires after `Config.ApprovalTTL` (default 7 days).
 - The console has an Approvals page with a badge, a dot on a thread with an open request, and cards that say "Waits for an owner" for a person who may not approve.
 
-A tool with no `Approve` entry works as before: the person who asks approves.
+- When the tool runs, the scope guard checks again that the approver's role may approve it, and that the asker's role may use it. Each refusal goes to the audit log.
 
+A tool with no `Approve` entry works as before: the person who asks approves. Without `run.Config.Access`, only the person who asked (or the local operator) may decide a request.
 ## Threads on the server
 
 The `kit/threads` plugin records each conversation (owner, title, pin, last change) in `kit_threads`. The history stays in the agent's session.
@@ -135,17 +137,62 @@ A channel comes from a chat: in the console, **Pin as channel** turns a chat int
 - `GET /kit/threads` lists the channels that the person is a member of, with the members. Only a member reads a channel.
 - A request in a channel is decided in Approvals; the tool runs in the channel's session as the person who asked.
 
-## Auth
+## Auth and access
 
-On a loopback address, the agent has no auth. It refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
+Each request has a principal: the caller's id, roles and scopes (`kit/identity`). Each tool needs scopes, and the Kit checks them before each tool call (`kit/scopes`). The rule: an agent never has more permission than the user who asks.
 
-On any other address, the agent does not start without auth. It uses ADK's `server/authn`, and there are three choices:
+**On a loopback address**, the caller is the local operator, who holds every scope. The agent refuses a browser request from another origin (unless the origin is in `Config.Origins`), a request for another host name (DNS rebinding), and a form post.
 
-- **Cloudflare Access, with users and roles** (`run.Config.Access`): for a small team. See the next section.
-- **A bearer token**: set `<PREFIX>_TOKEN` (32 characters or more). Each request needs `Authorization: Bearer <token>`. This is for programs, such as another agent or a script.
-- **A trusted header**: set `<PREFIX>_TRUSTED_HEADER`, for example `X-Auth-Request-User`. Use it only behind a proxy that does the sign-in and sets that header. A person in a browser needs this, because the console cannot send a bearer token. The proxy must remove the header from the client's request, or a client could set it.
+**On any other address**, the agent does not start without a way to sign in. The choices are:
 
-`/healthz` listens on its own address and needs no auth. With a bearer token or a trusted header, the ADK REST API runs with no per-user rule (`authz`), so any caller that passes auth can act as any user. That is enough for one operator, and not for a team. For a team, use Cloudflare Access.
+- **Cloudflare Access, with users and roles** (`run.Config.Access`): for a small team. The agent keeps its users in its database, and an admin changes them with agent tools. See "Cloudflare Access, users and roles".
+- **OIDC tokens**: the issuers in the policy's `access.issuers`. The Kit checks the signature against the issuer's keys, and the issuer, the audience and the expiry. Use it for Cloudflare Access, Firebase Auth or Google. The id of the principal starts with the issuer's name, for example `staff:sam@example.com`, so two issuers cannot give the same id.
+- **Program tokens**: the policy's `access.tokens`. The policy holds only the SHA-256 of each token (`identity.HashToken`). The id is `token:<name>`.
+- **The operator token**: `<PREFIX>_TOKEN` (32 characters or more). The id is `operator`.
+- **A trusted header**: `<PREFIX>_TRUSTED_HEADER`, for example `X-Auth-Request-User`. Use it only behind a proxy that does the sign-in and removes the header from the client's request. When it is set, it is the only check.
+
+A bad token stops the check. It never falls through to a weaker check.
+
+### Roles and scopes
+
+Put an `access` part in `policy.json`:
+
+```json
+{
+  "access": {
+    "issuers": [{"name": "staff", "issuer": "https://team.cloudflareaccess.com", "audience": "<aud tag>",
+                 "jwks": "https://team.cloudflareaccess.com/cdn-cgi/access/certs",
+                 "header": "Cf-Access-Jwt-Assertion", "userClaim": "email", "roles": ["staff"]}],
+    "roles":  {"staff": ["inventory:read"], "manager": ["inventory:*", "xero:read"]},
+    "users":  {"staff:sam@example.com": ["manager"]},
+    "tokens": [{"name": "stock-bot", "sha256": "<hex>", "roles": ["staff"]}]
+  }
+}
+```
+
+Do not use this `access` part together with `run.Config.Access`. The agent does not start with both.
+
+A scope pattern can end in `:*`, and `*` allows every scope. An unknown field, role or scope is an error at start, so a typo cannot give a permission. Without an `access` part, the agent is in single-operator mode: every caller who passes auth holds every scope. That is enough for one operator, and not for a team.
+
+The default scopes of a tool:
+
+| Tool | Scope |
+| --- | --- |
+| A tool of a group | `<group>:read`, or `<group>:write` when a person must approve it |
+| An agent's own tool | `agent:read` or `agent:write` |
+| `put_dashboard_card` | `dashboard:write` |
+| `search_tools` | none |
+
+A write tool can name its own scopes (`approval.Spec.Scopes`), and `run.Config.ToolScopes` replaces the scopes of any tool by name.
+
+### What the Kit checks
+
+- **Each tool call.** The caller must hold the tool's scopes. Otherwise the tool does not run, and the model gets the reason.
+- **Each approval.** The check runs again when the tool runs with the answer. So the person who approves must hold the scope at that time.
+- **Each session.** A caller acts only as its own user id, over the ADK REST API (`/api`) and over A2A. A caller cannot read another user's sessions or A2A tasks.
+- **The audit log.** Each tool call goes to the `kit_audit` table and to slog (and so to OTLP): the time, the user, the tool, the hash of the arguments, the outcome (`denied`, `approval_requested`, `rejected`, `done`, `failed`) and the approver. The log is only added to, and an agent cannot turn it off.
+
+`GET /kit/whoami` gives the caller's id, roles and scopes. `/healthz` listens on its own address and needs no auth.
 
 ### Cloudflare Access, users and roles
 
@@ -173,9 +220,10 @@ Access: &run.Access{
 - Each role gets its own tool list, so the model never sees a tool of another role. A call to such a tool is refused too.
 - The admin has three user tools: `kit_list_users`, and `kit_put_user` and `kit_remove_user` behind the approval gate. The agent keeps at least one admin. Add a person to the Access policy too.
 - Each user has their own sessions and A2A tasks. The ADK REST API refuses the sessions of another user (`authz.NewStrict`).
-- `/kit/info` gives the caller's email, role and tools.
+- The scope check, the approval check and the audit log above apply too. A signed-in user holds the scopes of the tools that their role may use. The Kit checks the role again for each call, also for the call that runs after an approval. So a user whose role changed cannot finish an older approval.
+- `/kit/info` gives the caller's email, role and tools. `/kit/whoami` gives the principal, with the role and the scopes.
 
-On a loopback address, Access is off: the agent has no auth and every tool, as before.
+On a loopback address, Access is off: the caller is the local operator, with every tool, as before.
 
 ## Run the console on a laptop
 

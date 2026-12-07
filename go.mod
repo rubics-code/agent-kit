@@ -9,7 +9,9 @@ ignore (
 
 require (
 	github.com/a2aproject/a2a-go/v2 v2.7.0
+	github.com/coreos/go-oidc/v3 v3.21.0
 	github.com/glebarez/sqlite v1.11.0
+	github.com/go-jose/go-jose/v4 v4.1.6
 	github.com/google/jsonschema-go v0.4.3
 	github.com/google/uuid v1.6.0
 	go.opentelemetry.io/otel v1.47.0

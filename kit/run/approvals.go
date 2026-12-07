@@ -18,6 +18,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/a2ui"
 	"github.com/rubics-code/agent-kit/kit/approval"
+	"github.com/rubics-code/agent-kit/kit/identity"
 	"github.com/rubics-code/agent-kit/kit/inbox"
 )
 
@@ -52,6 +53,11 @@ func (a *Agent) waitsFor(tool string) string {
 // The person who asked may always reject (withdraw) it.
 func (a *Agent) mayDecide(ctx context.Context, who string, q inbox.Request, approve bool) error {
 	if !a.checked() {
+		// Without roles, only the person who asked decides, or the local
+		// operator on a laptop.
+		if p, ok := identity.FromContext(ctx); ok && !p.Local && who != q.AskedBy {
+			return errors.New("only the person who asked may decide this request")
+		}
 		return nil
 	}
 	role := a.access.role(ctx, who)
@@ -99,6 +105,34 @@ func (r approvalRights) Before(ctx context.Context, _ *a2asrv.CallContext, req *
 		}
 	}
 	return ctx, nil, nil
+}
+
+// delegate is the scope guard's check for an answer in the session of
+// another user. Only the approvals inbox starts such a run (decide). The
+// check runs when the tool runs, so a role that changed after the request
+// counts.
+func (a *Agent) delegate(ctx agent.Context, p *identity.Principal, tool string) string {
+	by, ok := inbox.DeciderFrom(ctx)
+	if !ok {
+		return "this session belongs to another user"
+	}
+	if tc := ctx.ToolConfirmation(); tc == nil || !tc.Confirmed {
+		return "" // a rejection runs no tool; the Kit also rejects expired requests
+	}
+	if by != p.ID {
+		return "the person who answered is not the person who decided"
+	}
+	if !a.checked() {
+		return "only the person who asked may approve this request"
+	}
+	if !a.access.rules.MayApprove(a.access.role(ctx, p.ID), tool, a.access.groupOf[tool]) {
+		return fmt.Sprintf("the role of %s may not approve %s", p.ID, tool)
+	}
+	asker := inbox.Speaker(ctx, ctx.UserID())
+	if !a.access.allows(a.access.role(ctx, asker), tool) {
+		return fmt.Sprintf("the role of %s, who asked, may not use %s", asker, tool)
+	}
+	return ""
 }
 
 // ApprovalView is one request as a person sees it in the inbox.
@@ -249,10 +283,11 @@ func (a *Agent) decideApproval(w http.ResponseWriter, r *http.Request) {
 // cardView tells the approval card whether the person who sees it may
 // approve it, and whom it waits for.
 func (a *Agent) cardView(ctx context.Context, ap approval.Approval) a2ui.CardView {
-	q := inbox.Request{Tool: ap.Tool}
 	who := caller(ctx)
 	if c, ok := a2asrv.CallContextFrom(ctx); ok && who == "" && c.User != nil {
 		who = c.User.Name
 	}
+	// The card shows in the viewer's own session, so the viewer asked.
+	q := inbox.Request{Tool: ap.Tool, AskedBy: who}
 	return a2ui.CardView{MayApprove: a.mayDecide(ctx, who, q, true) == nil, WaitsFor: a.waitsFor(ap.Tool)}
 }
