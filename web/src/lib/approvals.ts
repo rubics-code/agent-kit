@@ -43,6 +43,19 @@ export async function decideRequest(agent: Agent, id: string, approve: boolean, 
   return (await res.json()) as { request?: Request; reply?: string };
 }
 
+// settled marks a request as decided in this browser's copy of the inbox, so
+// that Approvals and the sidebar count stop to show it at once. The next
+// fetch of the inbox gives who decided it and the result.
+export function settled(inbox: Inbox | undefined, id: string, approve: boolean, at = new Date()): Inbox | undefined {
+  const r = inbox?.requests.find((x) => x.id === id);
+  if (!inbox || !r || r.state !== "pending") return inbox;
+  const state: Request["state"] = approve ? "approved" : "rejected";
+  return {
+    waiting: r.mayApprove ? Math.max(0, inbox.waiting - 1) : inbox.waiting,
+    requests: inbox.requests.map((x) => (x.id === id ? { ...x, state, decidedAt: at.toISOString() } : x)),
+  };
+}
+
 // waitingIn gives the open requests of a thread that this person may approve.
 export function waitingIn(inbox: Inbox | undefined, threadId: string): number {
   return (inbox?.requests ?? []).filter((r) => r.threadId === threadId && r.state === "pending" && r.mayApprove).length;

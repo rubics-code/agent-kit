@@ -5,7 +5,7 @@ import { catalogIds } from "./catalogIds";
 import { agentId, loadAgents, loadThreads, otherUser, saveAgents, saveThreads, upsertAgent, type Agent } from "./storage";
 import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } from "./dashboard";
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
-import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
+import { cardView, decideRequest, fetchInbox, settled, type Inbox } from "./approvals";
 import { fetchInfo, type Info } from "./people";
 import { addMember, fetchCandidates, fetchHistory, fetchMembers, fetchThreads, merge, makeChannel, patchThread, postToChannel, removeMember, stale } from "./serverThreads";
 
@@ -36,6 +36,14 @@ export function useConsole() {
   const [inboxError, setInboxError] = useState<string>();
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
+  // The requests that this person decided in this browser, for a short time.
+  // An inbox fetch that the server answered before it kept the decision
+  // must not show them as open again.
+  const decidedRef = useRef(new Map<string, { approve: boolean; at: number }>());
+  const settle = useCallback((id: string, approve: boolean) => {
+    decidedRef.current.set(id, { approve, at: Date.now() });
+    setInbox((b) => settled(b, id, approve));
+  }, []);
 
   useEffect(() => { saveThreads(threads); }, [threads]);
   useEffect(() => { saveAgents(agents); }, [agents]);
@@ -162,11 +170,14 @@ export function useConsole() {
       const confirmationId = a.context.confirmationId;
       if (typeof confirmationId === "string" && (a.name === "kit.approve" || a.name === "kit.reject")) {
         update(t.id, (x) => decide(x, confirmationId, a.name === "kit.approve" ? "approved" : "rejected", Date.now()));
+        // Approvals and the sidebar count stop to show the request at once.
+        // The inbox loads again when the run ends.
+        settle(confirmationId, a.name === "kit.approve");
       }
       const msg = { version: "1.0", action: { name: a.name, surfaceId: a.surfaceId, sourceComponentId: a.sourceComponentId, timestamp: a.timestamp, context: a.context } };
       void run(agent, t.id, [{ data: [msg], metadata: { mimeType: A2UI_MIME } }], t.pendingTaskId);
     },
-    [agent, threadId, run, update],
+    [agent, threadId, run, update, settle],
   );
 
   // decideDirect answers a confirmation without A2UI, for an agent that sent no card.
@@ -175,12 +186,15 @@ export function useConsole() {
       const t = threadsRef.current.find((x) => x.id === threadId);
       const item = t?.items.find((i) => i.kind === "approval" && i.confirmationId === confirmationId);
       if (!agent || !t || !item || item.kind !== "approval") return;
+      settle(confirmationId, approve);
       if (t.kind === "channel") {
         // A channel's request is decided in the inbox, as the person who clicks.
         void decideRequest(agent, confirmationId, approve, "", location.origin)
           .then(() => fetchHistory(agent, t.id, location.origin))
           .then((items) => update(t.id, (x) => ({ ...x, items, updatedAt: Date.now() })))
-          .catch((e: unknown) => update(t.id, (x) => addError(x, e instanceof Error ? e.message : String(e), Date.now())));
+          .catch((e: unknown) => update(t.id, (x) => addError(x, e instanceof Error ? e.message : String(e), Date.now())))
+          // Load the inbox again: the server has the decision now.
+          .finally(() => setDashTick((n) => n + 1));
         return;
       }
       update(t.id, (x) => decide(x, confirmationId, approve ? "approved" : "rejected", Date.now()));
@@ -190,7 +204,7 @@ export function useConsole() {
       };
       void run(agent, t.id, [part], t.pendingTaskId);
     },
-    [agent, threadId, run, update],
+    [agent, threadId, run, update, settle],
   );
 
   const newThreadNow = useCallback(() => {
@@ -257,20 +271,28 @@ export function useConsole() {
   const refreshInbox = useCallback(async () => {
     if (!agent) return;
     try {
-      const box = await fetchInbox(agent, location.origin);
+      let box = await fetchInbox(agent, location.origin);
+      const now = Date.now();
+      for (const [id, d] of decidedRef.current) {
+        if (now - d.at > 60_000) decidedRef.current.delete(id);
+        else box = settled(box, id, d.approve) ?? box;
+      }
       setInbox(box);
       setInboxError(undefined);
       // A request that another person decided: show the decision on its card.
       for (const r of box.requests) {
         if (r.state === "pending") continue;
-        const t = threadsRef.current.find((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === r.id && !i.decision));
-        if (t) update(t.id, (x) => decide(x, r.id, r.state === "approved" ? "approved" : "rejected", r.decidedAt ? Date.parse(r.decidedAt) : Date.now(), { decidedBy: r.decidedBy, result: r.result ?? "" }));
+        // Each thread that shows the card, not only the first.
+        for (const t of threadsRef.current.filter((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === r.id && !i.decision))) {
+          update(t.id, (x) => decide(x, r.id, r.state === "approved" ? "approved" : "rejected", r.decidedAt ? Date.parse(r.decidedAt) : Date.now(), { decidedBy: r.decidedBy, result: r.result ?? "" }));
+        }
       }
       // A request decided here or on another device: add who and the result.
       for (const r of box.requests) {
         if (r.state === "pending" || !r.result) continue;
-        const t = threadsRef.current.find((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === r.id && i.decision && i.result === undefined));
-        if (t) update(t.id, (x) => ({ ...x, items: x.items.map((i) => (i.kind === "approval" && i.confirmationId === r.id ? { ...i, decidedBy: r.decidedBy, result: r.result } : i)) }));
+        for (const t of threadsRef.current.filter((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === r.id && i.decision && i.result === undefined))) {
+          update(t.id, (x) => ({ ...x, items: x.items.map((i) => (i.kind === "approval" && i.confirmationId === r.id ? { ...i, decidedBy: r.decidedBy, result: r.result } : i)) }));
+        }
       }
     } catch (e) {
       setInboxError(e instanceof Error ? e.message : String(e));
@@ -405,12 +427,14 @@ export function useConsole() {
     async (id: string, approve: boolean, reason = "") => {
       if (!agent) return undefined;
       const out = await decideRequest(agent, id, approve, reason, location.origin);
-      const t = threadsRef.current.find((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === id));
-      if (t) update(t.id, (x) => decide(x, id, approve ? "approved" : "rejected", Date.now()));
+      settle(id, approve);
+      for (const t of threadsRef.current.filter((x) => x.items.some((i) => i.kind === "approval" && i.confirmationId === id))) {
+        update(t.id, (x) => decide(x, id, approve ? "approved" : "rejected", Date.now()));
+      }
       await refreshInbox();
       return out;
     },
-    [agent, update, refreshInbox],
+    [agent, update, refreshInbox, settle],
   );
 
   return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, setPurpose, addToChannel, removeFromChannel, candidates };
