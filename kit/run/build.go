@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -76,8 +77,9 @@ type Agent struct {
 	access  *teamAccess
 	inbox   *inbox.Store
 	threads *threads.Store
-	model   model.LLM       // the agent's model, also for dreams
-	writes  map[string]bool // the tools behind the approval gate
+	model   model.LLM        // the agent's model, also for dreams
+	writes  map[string]bool  // the tools behind the approval gate
+	catalog []group.ToolMeta // each tool with the scopes that the guard checks
 	stderr  io.Writer
 }
 
@@ -324,6 +326,15 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	if err != nil {
 		return err
 	}
+	a.catalog = make([]group.ToolMeta, 0, len(scoped))
+	for _, st := range scoped {
+		m := group.Catalog(st.Group, []tool.Tool{st.Tool})[0]
+		m.Scopes = rules[m.Name]
+		if slices.ContainsFunc(m.Scopes, func(s string) bool { return strings.HasSuffix(s, ":write") }) {
+			m.Access = group.Write
+		}
+		a.catalog = append(a.catalog, m)
+	}
 	guard := &scopes.Guard{Agent: cfg.Name, Rules: rules, Audit: log, Delegate: a.delegate,
 		User: func(ctx agent.Context) string { return inbox.Speaker(ctx, ctx.UserID()) }}
 	if a.access != nil {
@@ -481,6 +492,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.Handle("/kit/dashboard/", dash.Handler())
 	mux.Handle("/kit/transcribe", transcribe.Handler(stt))
 	mux.HandleFunc("GET /kit/info", a.info)
+	mux.HandleFunc("GET /kit/catalog", a.toolCatalog)
 	mux.HandleFunc("GET /kit/whoami", whoami)
 	mux.HandleFunc("GET /kit/approvals", a.listApprovals)
 	mux.HandleFunc("POST /kit/approvals/{id}", a.decideApproval)

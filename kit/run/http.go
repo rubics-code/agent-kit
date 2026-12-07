@@ -182,6 +182,14 @@ func isForm(r *http.Request) bool {
 
 // info answers GET /kit/info: the agent's name, model, key mode, groups and
 // tools. It holds no key.
+// toolCatalog lists each tool of the agent, with its group, its access and
+// the scopes that a caller needs. The scopes include run.Config.ToolScopes.
+func (a *Agent) toolCatalog(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]any{"agent": a.Name, "tools": a.catalog})
+}
+
 func (a *Agent) info(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

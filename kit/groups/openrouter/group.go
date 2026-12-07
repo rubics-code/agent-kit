@@ -15,6 +15,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/registry"
 	"github.com/rubics-code/agent-kit/kit/schema"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 )
@@ -245,3 +246,5 @@ func tools(keys *Client, shared group.Shared) ([]tool.Tool, error) {
 	}
 	return []tool.Tool{credits, list, create, update}, nil
 }
+
+func init() { registry.Register(Group) }

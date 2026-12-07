@@ -2,6 +2,7 @@ package group
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -80,8 +81,11 @@ func TestKeepTheToolNamesAndTheApprovalFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []ToolMeta{{"mail_list", false}, {"mail_create", true}}
-	if len(cat) != 2 || cat[0] != want[0] || cat[1] != want[1] {
+	want := []ToolMeta{
+		{Name: "mail_list", Group: "mail", Access: Read, Scopes: []string{"mail:read"}},
+		{Name: "mail_create", Group: "mail", Access: Write, Scopes: []string{"mail:write"}, Approval: true},
+	}
+	if !reflect.DeepEqual(cat, want) {
 		t.Fatalf("%+v", cat)
 	}
 }
@@ -101,9 +105,12 @@ func TestDeriveACatalogFromTheirOwnFactories(t *testing.T) {
 }
 
 func TestMarkEachToolThatAsksForApprovalStructurally(t *testing.T) {
-	cat := Catalog([]tool.Tool{fn(t, "a"), approved{fn(t, "b")}})
+	cat := Catalog("", []tool.Tool{fn(t, "a"), approved{fn(t, "b")}})
 	if cat[0].Approval || !cat[1].Approval {
 		t.Fatalf("%+v", cat)
+	}
+	if cat[0].Group != OwnTools || cat[1].Scopes[0] != "agent:write" {
+		t.Fatalf("an agent's own tools: %+v", cat)
 	}
 }
 

@@ -255,7 +255,7 @@ func TestDropsASecondAnswerBeforeTheModel(t *testing.T) {
 
 func TestTheCatalogSeesTheGateOnTheTool(t *testing.T) {
 	m := &mailbox{}
-	cat := group.Catalog(m.tools(t))
+	cat := group.Catalog("", m.tools(t))
 	if cat[0].Approval || !cat[1].Approval {
 		t.Fatalf("%+v", cat)
 	}
