@@ -130,6 +130,10 @@ type Kit struct {
 	HTTPClient *http.Client
 	Mode       credentials.Mode
 	Headless   bool
+	// Services are the clients of the connected groups, by group ID, for
+	// example the *shopify.Client under "shopify". A group with no keys is
+	// not in it. An agent's own tools can call a group's service with it.
+	Services group.Services
 }
 
 // Names that are safe in HTML, in a script and in a header.
