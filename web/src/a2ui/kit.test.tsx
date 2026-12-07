@@ -23,7 +23,7 @@ describe("Kit catalog", () => {
   it("renders the approval card that the Go Kit writes", async () => {
     const { host, onAction } = await render(golden);
     expect(host.textContent).toContain('Write the note "Groceries" (10 characters): "milk, eggs"');
-    expect(host.textContent).toContain("The model did not write it.");
+    expect(host.textContent).toContain("The AI did not write it.");
     expect(host.querySelector("dl")?.textContent).toContain("milk, eggs");
     const approve = [...host.querySelectorAll("button")].find((b) => b.textContent === "Approve")!;
     await act(async () => approve.click());

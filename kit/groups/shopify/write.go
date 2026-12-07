@@ -422,11 +422,23 @@ func (a *API) Channels(ctx context.Context) ([]Channel, error) {
 	for _, n := range out.P.Nodes {
 		t := n.ID
 		if n.Catalog != nil && n.Catalog.Title != "" {
-			t = n.Catalog.Title
+			t = plainChannel(n.Catalog.Title)
 		}
 		cs = append(cs, Channel{ID: n.ID, Title: t})
 	}
 	return cs, nil
+}
+
+// catalogTitle matches the catalog title that Shopify makes for a channel,
+// for example "Channel Catalog 225091715293 for Point of Sale".
+var catalogTitle = regexp.MustCompile(`^Channel Catalog \d+ for (.+)$`)
+
+// plainChannel gives the channel name that a person sees in Shopify.
+func plainChannel(t string) string {
+	if m := catalogTitle.FindStringSubmatch(t); m != nil {
+		return m[1]
+	}
+	return t
 }
 
 // MatchChannels finds each named channel, with no case.
