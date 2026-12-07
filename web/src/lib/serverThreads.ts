@@ -4,7 +4,7 @@ import type { Agent } from "./storage";
 import { kitURL } from "./dashboard";
 import type { Item, Thread } from "./thread";
 
-export type ServerThread = { id: string; kind: string; title: string; purpose?: string; pinned: boolean; members?: string[]; createdAt: string; updatedAt: string };
+export type ServerThread = { id: string; kind: string; title: string; purpose?: string; purposeBy?: string; pinned: boolean; members?: string[]; seesFrom?: string; createdAt: string; updatedAt: string };
 
 type ServerItem = {
   kind: "user" | "agent" | "tool" | "approval";
@@ -71,11 +71,11 @@ export function merge(local: Thread[], server: ServerThread[], agentId: string):
     const t = byId.get(s.id);
     const updated = Date.parse(s.updatedAt);
     if (!t) {
-      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose });
+      out.push({ id: s.id, agentId, title: s.title, items: [], updatedAt: updated, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose, purposeBy: s.purposeBy, seesFrom: s.seesFrom });
       continue;
     }
     const i = out.indexOf(t);
-    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose };
+    out[i] = { ...t, title: s.title, pinned: s.pinned, serverAt: updated, kind: kindOf(s), members: s.members, purpose: s.purpose, purposeBy: s.purposeBy, seesFrom: s.seesFrom };
   }
   return out;
 }
@@ -90,15 +90,21 @@ function kindOf(s: ServerThread): "chat" | "channel" {
   return s.kind === "channel" ? "channel" : "chat";
 }
 
-// A channel: a team's shared conversation with the agent.
-export async function createChannel(agent: Agent, title: string, purpose: string, members: string[], pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
-  const res = await fetchFn(kitURL(agent, "/kit/channels", pageOrigin), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, purpose, members }),
-  });
+// makeChannel turns a chat into a channel: a team's shared conversation with
+// the agent. The chat's history comes with it.
+export async function makeChannel(agent: Agent, id: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+  const res = await fetchFn(kitURL(agent, `/kit/threads/${encodeURIComponent(id)}/channel`, pageOrigin), { method: "POST" });
   if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
   return ((await res.json()) as { thread: ServerThread }).thread;
+}
+
+// Candidate is a user of the agent who is not a member of the channel.
+export type Candidate = { email: string; name?: string; role?: string };
+
+export async function fetchCandidates(agent: Agent, id: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<Candidate[]> {
+  const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/candidates`, pageOrigin));
+  if (!res.ok) throw new Error(`the people answered ${res.status}`);
+  return ((await res.json()) as { people?: Candidate[] }).people ?? [];
 }
 
 // postToChannel sends a message; the answer is the channel's history.
@@ -112,11 +118,13 @@ export async function postToChannel(agent: Agent, id: string, text: string, page
   return (((await res.json()) as { items?: ServerItem[] }).items ?? []).map(toItem);
 }
 
-export async function addMember(agent: Agent, id: string, email: string, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
+// addMember adds a person. With history false, they see only the messages
+// from now.
+export async function addMember(agent: Agent, id: string, email: string, history: boolean, pageOrigin: string, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<ServerThread> {
   const res = await fetchFn(kitURL(agent, `/kit/channels/${encodeURIComponent(id)}/members`, pageOrigin), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, history }),
   });
   if (!res.ok) throw new Error((await res.text()).trim() || `the agent answered ${res.status}`);
   return ((await res.json()) as { thread: ServerThread }).thread;

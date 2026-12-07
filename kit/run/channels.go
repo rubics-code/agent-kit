@@ -107,6 +107,120 @@ func (a *Agent) postToChannel(w http.ResponseWriter, r *http.Request) {
 	a.threadMessages(w, r)
 }
 
+// makeChannel answers POST /kit/threads/{id}/channel: the person's chat
+// becomes a channel with its history, and the person is its first member.
+func (a *Agent) makeChannel(w http.ResponseWriter, r *http.Request) {
+	t, err := a.threads.Get(r.Context(), a.owner(r), r.PathValue("id"))
+	if errors.Is(err, threads.ErrNotFound) {
+		http.Error(w, "there is no such thread", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, "the thread could not be read", http.StatusInternalServerError)
+		return
+	}
+	if t.Kind != threads.Chat {
+		http.Error(w, "the thread is a channel already", http.StatusBadRequest)
+		return
+	}
+	who, role := a.speakerOf(r)
+	unlock := lockChannel(t.ID)
+	defer unlock()
+	if err := a.moveSession(r.Context(), t, who, role); err != nil {
+		http.Error(w, "the chat's history could not be moved: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	ch, err := a.threads.MakeChannel(r.Context(), t.UserID, t.ID)
+	if err != nil {
+		_ = a.Sessions.Delete(r.Context(), &session.DeleteRequest{AppName: a.appName, UserID: threads.ChannelUser(t.ID), SessionID: t.ID})
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The chat's own session is not needed now. If the delete fails, only
+	// an unused copy stays.
+	_ = a.Sessions.Delete(r.Context(), &session.DeleteRequest{AppName: a.appName, UserID: t.UserID, SessionID: t.ID})
+	ch, _ = a.threads.Get(r.Context(), a.owner(r), ch.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"thread": ch})
+}
+
+// moveSession copies a chat's session to the channel's own session. The
+// person's messages get the speaker line, as in a channel, so the agent and
+// the other members know who wrote them.
+func (a *Agent) moveSession(ctx context.Context, t threads.Thread, who, role string) error {
+	got, err := a.Sessions.Get(ctx, &session.GetRequest{AppName: a.appName, UserID: t.UserID, SessionID: t.ID})
+	var events []*session.Event
+	state := map[string]any{}
+	if err == nil {
+		events = slices.Collect(got.Session.Events().All())
+		for k, v := range got.Session.State().All() {
+			if !strings.HasPrefix(k, "app:") && !strings.HasPrefix(k, "user:") && !strings.HasPrefix(k, "temp:") {
+				state[k] = v
+			}
+		}
+	}
+	made, err := a.Sessions.Create(ctx, &session.CreateRequest{AppName: a.appName, UserID: threads.ChannelUser(t.ID), SessionID: t.ID, State: state})
+	if err != nil {
+		return err
+	}
+	line := threads.SpeakerLine(who, role)
+	for _, ev := range events {
+		if ev == nil || ev.Partial {
+			continue
+		}
+		cp := *ev
+		cp.Actions.StateDelta = nil
+		if ev.Author == "user" && ev.Content != nil {
+			c := *ev.Content
+			c.Parts = make([]*genai.Part, len(ev.Content.Parts))
+			for i, p := range ev.Content.Parts {
+				q := *p
+				if q.Text != "" && !q.Thought {
+					if author, _ := threads.SplitSpeaker(q.Text); author == "" {
+						q.Text = line + q.Text
+					}
+				}
+				c.Parts[i] = &q
+			}
+			cp.Content = &c
+		}
+		if err := a.Sessions.AppendEvent(ctx, made.Session, &cp); err != nil {
+			_ = a.Sessions.Delete(ctx, &session.DeleteRequest{AppName: a.appName, UserID: threads.ChannelUser(t.ID), SessionID: t.ID})
+			return err
+		}
+	}
+	return nil
+}
+
+// Candidate is a user whom a member can add to a channel.
+type Candidate struct {
+	Email string `json:"email"`
+	Name  string `json:"name,omitempty"`
+	Role  string `json:"role,omitempty"`
+}
+
+// channelCandidates answers GET /kit/channels/{id}/candidates for a member:
+// the users of the agent who are not members of the channel.
+func (a *Agent) channelCandidates(w http.ResponseWriter, r *http.Request) {
+	t, ok := a.channelOf(w, r)
+	if !ok {
+		return
+	}
+	out := []Candidate{}
+	if a.access != nil {
+		us, err := a.access.users.List(r.Context())
+		if err != nil {
+			http.Error(w, "the users could not be read", http.StatusInternalServerError)
+			return
+		}
+		for _, u := range us {
+			if !slices.Contains(t.Members, u.Email) {
+				out = append(out, Candidate{Email: u.Email, Name: u.Name, Role: u.Role})
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"people": out})
+}
+
 // addMember answers POST /kit/channels/{id}/members {"email"}. A member or
 // the admin may add a person.
 func (a *Agent) addMember(w http.ResponseWriter, r *http.Request) {
@@ -116,9 +230,12 @@ func (a *Agent) addMember(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Email string `json:"email"`
+		// History false shows the new member only the messages from now.
+		// Nil shows the full history.
+		History *bool `json:"history"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		http.Error(w, `send {"email": "..."}`, http.StatusBadRequest)
+		http.Error(w, `send {"email": "...", "history": true}`, http.StatusBadRequest)
 		return
 	}
 	if a.checked() {
@@ -128,7 +245,7 @@ func (a *Agent) addMember(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	who, _ := a.speakerOf(r)
-	if err := a.threads.AddMember(r.Context(), t.ID, body.Email, who); err != nil {
+	if err := a.threads.AddMember(r.Context(), t.ID, body.Email, who, body.History == nil || *body.History); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}

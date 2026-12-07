@@ -21,6 +21,7 @@ import (
 
 	"google.golang.org/adk/v2/agent"
 	"google.golang.org/adk/v2/agent/llmagent"
+	"google.golang.org/adk/v2/model"
 	"google.golang.org/adk/v2/model/openaimodel"
 	"google.golang.org/adk/v2/plugin"
 	"google.golang.org/adk/v2/runner"
@@ -70,6 +71,7 @@ type Agent struct {
 	access  *teamAccess
 	inbox   *inbox.Store
 	threads *threads.Store
+	model   model.LLM       // the agent's model, also for dreams
 	writes  map[string]bool // the tools behind the approval gate
 	stderr  io.Writer
 }
@@ -318,6 +320,7 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 			return err
 		}
 	}
+	a.model = m
 	stt := cfg.Transcriber
 	if stt == nil {
 		key, _ := creds.Get(cfg.ModelKey)
@@ -444,7 +447,10 @@ func (a *Agent) build(ctx context.Context, creds credentials.Credentials, vaultH
 	mux.HandleFunc("PATCH /kit/threads/{id}", a.changeThread)
 	mux.HandleFunc("GET /kit/threads/{id}/messages", a.threadMessages)
 	mux.HandleFunc("POST /kit/channels", a.createChannel)
+	mux.HandleFunc("POST /kit/threads/{id}/channel", a.makeChannel)
 	mux.HandleFunc("POST /kit/channels/{id}/messages", a.postToChannel)
+	mux.HandleFunc("GET /kit/channels/{id}/candidates", a.channelCandidates)
+	mux.HandleFunc("POST /kit/channels/{id}/dream", a.dreamNow)
 	mux.HandleFunc("GET /kit/channels/{id}/members", a.channelMembers)
 	mux.HandleFunc("POST /kit/channels/{id}/members", a.addMember)
 	mux.HandleFunc("DELETE /kit/channels/{id}/members/{email}", a.removeMember)

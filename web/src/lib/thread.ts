@@ -39,6 +39,8 @@ export type Thread = {
   kind?: "chat" | "channel";
   members?: string[];
   purpose?: string; // a channel: what the team uses it for
+  purposeBy?: string; // "agent" when the agent wrote the purpose
+  seesFrom?: string; // a channel: this person sees the messages from this time only
   people?: import("./serverThreads").Member[]; // a channel: the members with names and roles
 };
 

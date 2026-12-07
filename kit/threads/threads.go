@@ -29,6 +29,9 @@ type member struct {
 	Email     string `gorm:"primaryKey"`
 	AddedBy   string
 	AddedAt   time.Time `gorm:"autoCreateTime:false"`
+	// SeesFrom is the time from which the member sees the channel. Nil means
+	// the full history.
+	SeesFrom *time.Time
 }
 
 func (member) TableName() string { return "kit_channel_members" }
@@ -43,6 +46,8 @@ type row struct {
 	Kind      string
 	Title     string
 	Purpose   string
+	PurposeBy string // "agent" for a dream, or the email of the person who wrote it
+	DreamedAt *time.Time
 	Pinned    bool
 	CreatedAt time.Time `gorm:"autoCreateTime:false"`
 	UpdatedAt time.Time `gorm:"index;autoUpdateTime:false"`
@@ -52,19 +57,24 @@ func (row) TableName() string { return "kit_threads" }
 
 // Thread is one conversation as the console lists it.
 type Thread struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"-"`
-	Kind      string    `json:"kind"`
-	Title     string    `json:"title"`
-	Purpose   string    `json:"purpose,omitempty"` // a channel: what the team uses it for
-	Pinned    bool      `json:"pinned"`
-	Members   []string  `json:"members,omitempty"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	ID        string   `json:"id"`
+	UserID    string   `json:"-"`
+	Kind      string   `json:"kind"`
+	Title     string   `json:"title"`
+	Purpose   string   `json:"purpose,omitempty"` // a channel: what the team uses it for
+	PurposeBy string   `json:"purposeBy,omitempty"`
+	Pinned    bool     `json:"pinned"`
+	Members   []string `json:"members,omitempty"`
+	// SeesFrom is set when the person who reads the channel sees only the
+	// messages from that time.
+	SeesFrom  *time.Time `json:"seesFrom,omitempty"`
+	DreamedAt *time.Time `json:"-"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 }
 
 func (r row) thread() Thread {
-	return Thread{ID: r.ID, UserID: r.UserID, Kind: r.Kind, Title: r.Title, Purpose: r.Purpose, Pinned: r.Pinned, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+	return Thread{ID: r.ID, UserID: r.UserID, Kind: r.Kind, Title: r.Title, Purpose: r.Purpose, PurposeBy: r.PurposeBy, DreamedAt: r.DreamedAt, Pinned: r.Pinned, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 }
 
 // Store keeps the threads in SQL.
@@ -175,8 +185,55 @@ func (s *Store) Get(ctx context.Context, user, id string) (Thread, error) {
 		if user != "" && !slices.Contains(t.Members, user) {
 			return Thread{}, ErrNotFound
 		}
+		if user != "" {
+			if t.SeesFrom, err = s.SeesFrom(ctx, id, user); err != nil {
+				return Thread{}, err
+			}
+		}
 	}
 	return t, nil
+}
+
+// SeesFrom gives the time from which a member sees a channel. Nil means the
+// full history.
+func (s *Store) SeesFrom(ctx context.Context, id, email string) (*time.Time, error) {
+	var m member
+	err := s.db.WithContext(ctx).Where("channel_id = ? AND email = ?", id, email).First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return m.SeesFrom, err
+}
+
+// MakeChannel turns a person's chat into a channel with the same ID and
+// title. The person is its first member and sees the full history. The
+// caller moves the session to ChannelUser(id) first.
+func (s *Store) MakeChannel(ctx context.Context, user, id string) (Thread, error) {
+	now := s.now()
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var r row
+		if err := tx.Where("user_id = ? AND id = ?", user, id).First(&r).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if r.Kind != Chat {
+			return errors.New("the thread is a channel already")
+		}
+		if err := tx.Where("user_id = ? AND id = ?", user, id).Delete(&row{}).Error; err != nil {
+			return err
+		}
+		ch := row{UserID: ChannelUser(id), ID: id, App: r.App, Kind: Channel, Title: r.Title, CreatedAt: r.CreatedAt, UpdatedAt: now}
+		if err := tx.Create(&ch).Error; err != nil {
+			return err
+		}
+		return tx.Create(&member{ChannelID: id, Email: strings.ToLower(user), AddedBy: user, AddedAt: now}).Error
+	})
+	if err != nil {
+		return Thread{}, err
+	}
+	return s.Get(ctx, "", id)
 }
 
 // CreateChannel makes a channel with its first members. The person who
@@ -221,13 +278,18 @@ func (s *Store) Members(ctx context.Context, id string) ([]string, error) {
 	return out, err
 }
 
-// AddMember adds a person to a channel. Adding a member twice changes nothing.
-func (s *Store) AddMember(ctx context.Context, id, email, by string) error {
+// AddMember adds a person to a channel. With history false, the person sees
+// only the messages from now. Adding a member twice changes nothing.
+func (s *Store) AddMember(ctx context.Context, id, email, by string, history bool) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if email == "" {
 		return errors.New("give an email")
 	}
-	m := member{ChannelID: id, Email: email, AddedBy: by, AddedAt: s.now()}
+	now := s.now()
+	m := member{ChannelID: id, Email: email, AddedBy: by, AddedAt: now}
+	if !history {
+		m.SeesFrom = &now
+	}
 	return s.db.WithContext(ctx).Where(member{ChannelID: id, Email: email}).FirstOrCreate(&m).Error
 }
 
@@ -278,6 +340,10 @@ func (s *Store) Update(ctx context.Context, user, id string, c Change) (Thread, 
 			return Thread{}, err
 		}
 		set["purpose"] = p
+		set["purpose_by"] = user
+		if user == "" {
+			set["purpose_by"] = "operator"
+		}
 	}
 	if len(set) > 0 {
 		if err := s.db.WithContext(ctx).Model(&row{}).Where("user_id = ? AND id = ?", t.UserID, id).Updates(set).Error; err != nil {
@@ -320,5 +386,36 @@ func (s *Store) About(ctx context.Context, user, session string, label func(emai
 		}
 		fmt.Fprintf(&b, " Its members: %s. Call a member by their name when it is given.", strings.Join(names, ", "))
 	}
+	var late []member
+	if err := s.db.WithContext(ctx).Where("channel_id = ? AND sees_from IS NOT NULL", id).Order("email").Find(&late).Error; err == nil {
+		for _, m := range late {
+			name := m.Email
+			if label != nil {
+				name = label(m.Email)
+			}
+			fmt.Fprintf(&b, " %s joined on %s and does not see the messages from before then. Do not tell them what those messages said, unless a member who saw them asks you to.", name, m.SeesFrom.Format("2 January 2006 15:04 MST"))
+		}
+	}
 	return b.String()
+}
+
+// ToDream gives the channels that changed since their last dream.
+func (s *Store) ToDream(ctx context.Context) ([]Thread, error) {
+	var rows []row
+	err := s.db.WithContext(ctx).Where("kind = ? AND (dreamed_at IS NULL OR updated_at > dreamed_at)", Channel).Order("updated_at").Find(&rows).Error
+	out := make([]Thread, len(rows))
+	for i, r := range rows {
+		out[i] = r.thread()
+	}
+	return out, err
+}
+
+// Dreamed keeps the purpose that the agent wrote after it read the channel.
+// An empty purpose keeps the old one. The channel's own time stays as it is.
+func (s *Store) Dreamed(ctx context.Context, id, purpose string) error {
+	set := map[string]any{"dreamed_at": s.now()}
+	if p, err := PurposeFrom(purpose); err == nil && p != "" {
+		set["purpose"], set["purpose_by"] = p, "agent"
+	}
+	return s.db.WithContext(ctx).Model(&row{}).Where("user_id = ? AND id = ?", ChannelUser(id), id).Updates(set).Error
 }

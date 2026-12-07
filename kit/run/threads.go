@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 
 	"google.golang.org/adk/v2/session"
 
@@ -69,5 +70,11 @@ func (a *Agent) threadMessages(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"thread": t, "items": []threads.Item{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"thread": t, "items": threads.Items(got.Session.Events().All())})
+	items := threads.Items(got.Session.Events().All())
+	if t.SeesFrom != nil {
+		// A member who joined later sees only the messages from then.
+		from := t.SeesFrom.UnixMilli()
+		items = slices.DeleteFunc(items, func(it threads.Item) bool { return it.At < from })
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"thread": t, "items": items})
 }

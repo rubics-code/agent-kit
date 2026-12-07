@@ -7,7 +7,7 @@ import { addCard, cardIdFor, fetchCards, removeCard, sortCards, type DashCard } 
 import { addError, addUser, applyEvent, decide, markOnDashboard, newThread, type Thread } from "./thread";
 import { cardView, decideRequest, fetchInbox, type Inbox } from "./approvals";
 import { fetchInfo, type Info } from "./people";
-import { addMember, createChannel, fetchHistory, fetchMembers, fetchThreads, merge, patchThread, postToChannel, removeMember, stale } from "./serverThreads";
+import { addMember, fetchCandidates, fetchHistory, fetchMembers, fetchThreads, merge, makeChannel, patchThread, postToChannel, removeMember, stale } from "./serverThreads";
 
 export type Route = { name: "thread" | "dashboard" | "connect" | "approvals" | "people"; threadId?: string };
 
@@ -348,23 +348,18 @@ export function useConsole() {
     if (channelOpen) loadMembers(channelOpen).catch(() => {});
   }, [channelOpen, memberKey, loadMembers]);
 
-  const newChannel = useCallback(
-    async (title: string, purpose: string, members: string[]) => {
-      if (!agent) return;
-      const s = await createChannel(agent, title, purpose, members, location.origin);
-      setThreads((list) => merge(list, [s], agent.id));
-      location.hash = `#/t/${s.id}`;
-    },
-    [agent],
-  );
-
   const addToChannel = useCallback(
-    async (id: string, email: string) => {
+    async (id: string, email: string, history: boolean) => {
       if (!agent) return;
-      const s = await addMember(agent, id, email, location.origin);
+      const s = await addMember(agent, id, email, history, location.origin);
       update(id, (t) => ({ ...t, members: s.members }));
     },
     [agent, update],
+  );
+
+  const candidates = useCallback(
+    async (id: string) => (agent ? fetchCandidates(agent, id, location.origin) : []),
+    [agent],
   );
 
   const removeFromChannel = useCallback(
@@ -394,13 +389,14 @@ export function useConsole() {
     [agent, update],
   );
 
+  // pinThread turns a chat into a channel, with its history.
   const pinThread = useCallback(
-    async (id: string, pinned: boolean) => {
+    async (id: string) => {
       if (!agent) return;
-      const s = await patchThread(agent, id, { pinned }, location.origin);
-      update(id, (t) => ({ ...t, pinned: s.pinned }));
+      const s = await makeChannel(agent, id, location.origin);
+      setThreads((list) => merge(list, [s], agent.id));
     },
-    [agent, update],
+    [agent],
   );
 
   // decideInInbox approves or rejects a request from the Approvals page. The
@@ -417,7 +413,7 @@ export function useConsole() {
     [agent, update, refreshInbox],
   );
 
-  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, setPurpose, newChannel, addToChannel, removeFromChannel };
+  return { info, single, agents: single ? (served ? [served] : []) : agents, setAgents, threads: single && served ? threads.filter((t) => t.agentId === served.id) : threads, agent, thread, threadId, route, busy: !!busy[threadId], busyThread, send, action, decideDirect, newThread: newThreadNow, selectAgent, setSelected, connect, removeAgent, cards, dashError, refreshCards, addToDashboard, deleteCard, busyMap: busy, inbox, inboxError, refreshInbox, decideInInbox, renameThread, pinThread, setPurpose, addToChannel, removeFromChannel, candidates };
 }
 
 // openApprovals gives the requests in a thread that wait for an answer.
