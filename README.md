@@ -9,7 +9,8 @@ Until 1.0, a minor version can break the interface.
 ## Layout
 
 - `kit/`: the Kit packages. `identity` (who calls, and their scopes), `scopes` (the scope check for each tool call), `access` (the Cloudflare Access sign-in), `users` (the users and roles of a team), `audit` (the record of each tool call), `approval` (the approval gate), `a2ui` (A2UI cards over A2A), `taskstore` (A2A tasks in SQL), `dashboard`, `transcribe` and `fakemodel`.
-- `kit/groups`: the tool groups.
+- `kit/group` (the shape of a tool group), `kit/registry` (the groups by id) and `kit/groups` (the tool groups).
+- `cmd/kit`: the tool for developers. `go run ./cmd/kit catalog` lists each group and tool.
 - `cmd/devagent`: the dev agent. It serves A2A, the ADK REST API, the Kit endpoints and the console.
 - `web/`: the Agent Console, a React and Vite client that renders A2UI. The Go binary serves the built console with `go:embed`. This is the only TypeScript in the repo.
 - `spike/adk`: the ADK Go spike, its own Go module. The results are in `spike/adk/FINDINGS.md`.
@@ -27,7 +28,7 @@ cfg := run.Config{
 	Name:      "Example",
 	Model:     "deepseek/deepseek-v4-flash-0731",
 	Home:      "./home", // prompts/system.md, policy.json, memory/*.md
-	Groups:    []group.Group{ /* tool groups */ },
+	Groups:    registry.MustPick("shopify", "mxroute"), // tool groups by id
 	Tools:     func(k run.Kit) ([]tool.Tool, error) { /* the agent's own tools */ },
 	CoreTools: []string{"list_notes", "write_note"},
 }
@@ -78,7 +79,17 @@ The Kit adds the rules to the `provider` object of each model call and each spee
 
 ## Tool groups in Go
 
-Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on when the agent holds its keys, or, in Agent Vault mode, when the session has a service for its host. Each group uses the Kit's HTTP client, so `HTTPS_PROXY` works. Each write tool is behind the approval gate, and code writes the approval text.
+Each group is in `kit/groups`. Each group registers itself by its id in `kit/registry`. Import `kit/groups/all` for its side effect, then pick the groups by id:
+
+```go
+import _ "github.com/rubics-code/agent-kit/kit/groups/all"
+
+cfg.Groups = registry.MustPick("shopify", "mxroute")
+```
+
+`registry.Pick` refuses an id that it does not know, so a typo stops the agent at start. A company repo registers its own groups with `registry.Register` in an `init` function. The catalog then lists them next to the Kit's groups. You can also put a group value in `Config.Groups` directly.
+
+A group is on when the agent holds its keys, or, in Agent Vault mode, when the session has a service for its host. Each group uses the Kit's HTTP client, so `HTTPS_PROXY` works. Each write tool is behind the approval gate, and code writes the approval text.
 
 | Group | Package | Keys | Write tools |
 | --- | --- | --- | --- |
@@ -90,6 +101,12 @@ Each group is in `kit/groups`. Add a group to `Config.Groups`. A group is on whe
 | Shopify | `kit/groups/shopify` | `SHOPIFY_STORE`, and `SHOPIFY_CLIENT_ID` with `SHOPIFY_CLIENT_SECRET` (a Dev Dashboard app) or `SHOPIFY_ADMIN_TOKEN` | `shopify_set_stock`, `shopify_add_stock` (the approval binds to the stock it read), `shopify_create_product` and `shopify_create_metaobject` (always a draft), `shopify_publish_product`, `shopify_publish_metaobject` |
 
 The Shopify group calls only the stores in `shopify.stores` in `policy.json`, for example `{"shopify": {"stores": ["example-dev.myshopify.com"]}}`. It refuses each other store before a call. With no list, it calls no store.
+
+### The tool catalog
+
+`docs/catalog.md` lists each group and each tool, with its access (read or write), the scopes that a caller needs, and whether a person must approve it. The command `go run ./cmd/kit catalog > docs/catalog.md` writes the file, and `go test ./...` fails when it is not current. Use `-json` for JSON.
+
+A running agent gives its own catalog at `GET /kit/catalog`. That list also has the agent's own tools, and the scopes after `run.Config.ToolScopes`. These are the scopes that the Kit checks before each tool call.
 
 A tool that makes a password or a key gives it to the secret sink, or to the secret store with `storeAt`. The model never sees the value.
 
@@ -271,7 +288,7 @@ Use **Connect an agent** in the sidebar, and enter the agent's address. The agen
 
 | Command | What it does |
 | --- | --- |
-| `go test ./...` | The Kit packages, the dev agent and the embed handler. |
+| `go test ./...` | The Kit packages, the dev agent, the embed handler, and a check that `docs/catalog.md` is current. |
 | `npm test` in `web/` | vitest for the client logic and the Kit catalog. |
 | `npm run e2e` in `web/` | Playwright against the dev agent with the fake model, through Vite: a desktop run, and a phone run (`e2e/phone.spec.ts`, Pixel 7 with touch). |
 | `npm run e2e:embed` in `web/` | Playwright against one binary with the embedded console. Run `npm run build` first. |

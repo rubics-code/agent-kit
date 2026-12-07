@@ -27,16 +27,15 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/audit"
+	"github.com/rubics-code/agent-kit/kit/group"
 	"github.com/rubics-code/agent-kit/kit/identity"
 )
 
 // Scoped is a tool that names its own scopes.
-type Scoped interface {
-	Scopes() []string
-}
+type Scoped = group.Scoped
 
 // OwnGroup is the group name of an agent's own tools, in the default scopes.
-const OwnGroup = "agent"
+const OwnGroup = group.OwnTools
 
 // Rules maps a tool name to the scopes that it needs. An empty list means
 // that any caller who passed auth may use the tool.
@@ -54,20 +53,7 @@ type Tool struct {
 func Index(tools []Tool, public []string, overrides map[string][]string) (Rules, error) {
 	r := Rules{}
 	for _, t := range tools {
-		name := t.Tool.Name()
-		if s, ok := t.Tool.(Scoped); ok && len(s.Scopes()) > 0 {
-			r[name] = append([]string{}, s.Scopes()...)
-			continue
-		}
-		g := t.Group
-		if g == "" {
-			g = OwnGroup
-		}
-		verb := "read"
-		if a, ok := t.Tool.(interface{ RequiresApproval() bool }); ok && a.RequiresApproval() {
-			verb = "write"
-		}
-		r[name] = []string{g + ":" + verb}
+		r[t.Tool.Name()] = group.DefaultScopes(t.Tool, t.Group)
 	}
 	for _, name := range public {
 		r[name] = []string{}

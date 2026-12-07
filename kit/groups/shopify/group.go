@@ -14,6 +14,7 @@ import (
 	"google.golang.org/adk/v2/tool/functiontool"
 
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/registry"
 	"github.com/rubics-code/agent-kit/kit/schema"
 )
 
@@ -557,3 +558,5 @@ func tools(c *Client, shared group.Shared) ([]tool.Tool, error) {
 type typeArgs struct {
 	Type string `json:"type" jsonschema:"The metaobject type, for example beer."`
 }
+
+func init() { registry.Register(Group) }

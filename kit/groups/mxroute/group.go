@@ -14,6 +14,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/registry"
 	"github.com/rubics-code/agent-kit/kit/schema"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 )
@@ -323,3 +324,5 @@ func tools(mx *Client, shared group.Shared) ([]tool.Tool, error) {
 	return []tool.Tool{listDomains, listMailboxes, listForwarders, dnsRecords, verification,
 		addDomain, createMailbox, resetPassword, createForwarder}, nil
 }
+
+func init() { registry.Register(Group) }

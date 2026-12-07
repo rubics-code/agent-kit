@@ -118,18 +118,65 @@ type ApprovalTool interface {
 	RequiresApproval() bool
 }
 
-// ToolMeta is one row of a catalog.
-type ToolMeta struct {
-	Name     string `json:"name"`
-	Approval bool   `json:"approval"`
+// Scoped is a tool that names its own scopes. The approval package's tools
+// have this method when their Spec sets Scopes.
+type Scoped interface {
+	Scopes() []string
 }
 
-// Catalog lists tools with their approval flags.
-func Catalog(tools []tool.Tool) []ToolMeta {
+// OwnTools is the group name of an agent's own tools, in the default scopes.
+const OwnTools = "agent"
+
+// Access says whether a tool reads or writes.
+type Access string
+
+// The two kinds of access. A tool that a person must approve writes.
+const (
+	Read  Access = "read"
+	Write Access = "write"
+)
+
+// AccessOf gives the access of a tool.
+func AccessOf(t tool.Tool) Access {
+	if a, ok := t.(ApprovalTool); ok && a.RequiresApproval() {
+		return Write
+	}
+	return Read
+}
+
+// DefaultScopes gives the scopes that a caller needs for a tool, before
+// run.Config.ToolScopes. A tool with a Scopes method gives its own scopes.
+// Other tools need "<group>:read", or "<group>:write" when a person must
+// approve them. groupID "" means an agent's own tool.
+func DefaultScopes(t tool.Tool, groupID string) []string {
+	if s, ok := t.(Scoped); ok && len(s.Scopes()) > 0 {
+		return append([]string{}, s.Scopes()...)
+	}
+	if groupID == "" {
+		groupID = OwnTools
+	}
+	return []string{groupID + ":" + string(AccessOf(t))}
+}
+
+// ToolMeta is one row of a catalog.
+type ToolMeta struct {
+	Name     string   `json:"name"`
+	Group    string   `json:"group"`
+	Access   Access   `json:"access"`
+	Scopes   []string `json:"scopes"`
+	Approval bool     `json:"approval"`
+}
+
+// Catalog lists the tools of one group. groupID "" means an agent's own tools.
+func Catalog(groupID string, tools []tool.Tool) []ToolMeta {
 	out := make([]ToolMeta, len(tools))
 	for i, t := range tools {
-		a, ok := t.(ApprovalTool)
-		out[i] = ToolMeta{Name: t.Name(), Approval: ok && a.RequiresApproval()}
+		g := groupID
+		if g == "" {
+			g = OwnTools
+		}
+		acc := AccessOf(t)
+		out[i] = ToolMeta{Name: t.Name(), Group: g, Access: acc, Scopes: DefaultScopes(t, groupID), Approval: acc == Write}
 	}
 	return out
 }
@@ -142,7 +189,7 @@ func (g Group) Catalog() ([]ToolMeta, error) {
 	if err != nil {
 		return nil, fmt.Errorf("group %s: %w", g.ID, err)
 	}
-	return Catalog(tools), nil
+	return Catalog(g.ID, tools), nil
 }
 
 // Status says whether a group is on and, when it is off, why.

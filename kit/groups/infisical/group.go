@@ -18,6 +18,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/registry"
 	"github.com/rubics-code/agent-kit/kit/schema"
 	"github.com/rubics-code/agent-kit/kit/secrets"
 )
@@ -182,3 +183,5 @@ func nonNil(s []string) []string {
 	}
 	return s
 }
+
+func init() { registry.Register(Group) }

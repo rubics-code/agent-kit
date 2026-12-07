@@ -15,6 +15,7 @@ import (
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/group"
 	"github.com/rubics-code/agent-kit/kit/groups/cloudflare"
+	"github.com/rubics-code/agent-kit/kit/registry"
 	"github.com/rubics-code/agent-kit/kit/schema"
 )
 
@@ -227,3 +228,5 @@ func tools(reg *Client, shared group.Shared) ([]tool.Tool, error) {
 	}
 	return []tool.Tool{search, check, register}, nil
 }
+
+func init() { registry.Register(Group) }

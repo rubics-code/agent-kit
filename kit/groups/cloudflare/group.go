@@ -13,6 +13,7 @@ import (
 
 	"github.com/rubics-code/agent-kit/kit/approval"
 	"github.com/rubics-code/agent-kit/kit/group"
+	"github.com/rubics-code/agent-kit/kit/registry"
 	"github.com/rubics-code/agent-kit/kit/schema"
 )
 
@@ -256,3 +257,5 @@ func tools(cf *DNS, shared group.Shared) ([]tool.Tool, error) {
 	}
 	return []tool.Tool{list, create}, nil
 }
+
+func init() { registry.Register(Group) }
